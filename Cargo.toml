@@ -1,0 +1,37 @@
+[package]
+name = "neocat-rs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+description = "Neo, un gato programador con voz y memoria en tu terminal"
+default-run = "neo"
+
+[[bin]]
+name = "neo"
+path = "src/main.rs"
+
+[features]
+default = ["voz"]
+voz = ["dep:whisper-rs", "dep:hound"]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.6", features = ["derive"] }
+crossterm = "0.29"
+hound = { version = "3", optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream"] }
+rustix = { version = "1.1", features = ["fs", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "1"
+unicode-segmentation = "1"
+whisper-rs = { version = "0.16", optional = true }
+
+[profile.release]
+strip = "symbols"
+lto = "thin"
+
+[lints.rust]
+unsafe_code = "forbid"

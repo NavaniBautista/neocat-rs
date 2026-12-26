@@ -1,0 +1,311 @@
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, clap::ValueEnum, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Motor {
+    #[default]
+    Auto,
+    Servidor,
+    Gguf,
+    Nvidia,
+}
+impl Motor {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Local",
+            Self::Servidor => "Servidor local",
+            Self::Gguf => "GGUF local",
+            Self::Nvidia => "NVIDIA · nube",
+        }
+    }
+    pub fn remote(self) -> bool {
+        self == Self::Nvidia
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub modelo: Model,
+    pub nvidia: Gateway,
+    pub voz: Voice,
+    pub ui: Display,
+    pub gentleman: Gentleman,
+    pub mcp: BTreeMap<String, Mcp>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Model {
+    pub motor: Motor,
+    pub nombre: String,
+    pub url: String,
+    pub binario: PathBuf,
+    pub pesos: PathBuf,
+    pub pensar: bool,
+    pub max_tokens: u32,
+    pub espera_seg: u64,
+    pub limite_pasos: usize,
+}
+impl Default for Model {
+    fn default() -> Self {
+        Self {
+            motor: Motor::Auto,
+            nombre: "qwen3.6".into(),
+            url: "http://127.0.0.1:8080/v1".into(),
+            binario: "~/.local/opt/llama.cpp/current/llama-completion".into(),
+            pesos: "~/models/qwen3.6-35b-a3b-mtp/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf".into(),
+            pensar: false,
+            max_tokens: 4096,
+            espera_seg: 420,
+            limite_pasos: 12,
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Gateway {
+    pub nombre: String,
+    pub url: String,
+}
+impl Default for Gateway {
+    fn default() -> Self {
+        Self {
+            nombre: "nvidia/nemotron-3-ultra-550b-a55b".into(),
+            url: "http://127.0.0.1:4000/v1".into(),
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Voice {
+    pub modelo: PathBuf,
+    pub rapido: PathBuf,
+    pub fuente: String,
+    pub backend: String,
+    pub canales: u16,
+    pub canal: u16,
+    pub segundos: u64,
+    pub parciales: bool,
+    pub enviar: bool,
+}
+impl Default for Voice {
+    fn default() -> Self {
+        Self {
+            modelo: "~/models/whisper/ggml-large-v3-turbo-q5_0.bin".into(),
+            rapido: "~/models/whisper/ggml-base-q5_1.bin".into(),
+            fuente: "default".into(),
+            backend: "auto".into(),
+            canales: 1,
+            canal: 1,
+            segundos: 60,
+            parciales: true,
+            enviar: false,
+        }
+    }
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Display {
+    pub reduced_motion: bool,
+    pub sin_raton: bool,
+    pub campana: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Gentleman {
+    pub engram: bool,
+    pub skills: Vec<PathBuf>,
+    pub bin_engram: PathBuf,
+    pub bin_gga: PathBuf,
+    pub bin_gentle: PathBuf,
+}
+impl Default for Gentleman {
+    fn default() -> Self {
+        Self {
+            engram: false,
+            skills: vec!["~/.agents/skills".into(), "~/.config/neo/skills".into()],
+            bin_engram: "engram".into(),
+            bin_gga: "gga".into(),
+            bin_gentle: "gentle-ai".into(),
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mcp {
+    pub programa: PathBuf,
+    #[serde(default)]
+    pub argumentos: Vec<String>,
+    #[serde(default)]
+    pub variables: Vec<String>,
+    pub herramientas: Vec<String>,
+}
+
+pub fn home() -> PathBuf {
+    env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+}
+pub fn expand(path: &Path) -> PathBuf {
+    match path.strip_prefix("~") {
+        Ok(p) => home().join(p),
+        Err(_) => path.to_owned(),
+    }
+}
+pub fn executable(path: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = expand(path);
+    let valid = |p: &Path| {
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if path.is_absolute() {
+        return valid(&path).then_some(path);
+    }
+    if path.components().count() != 1 {
+        return None;
+    }
+    env::split_paths(&env::var_os("PATH")?)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join(&path))
+        .find(|p| valid(p))
+}
+
+#[derive(Clone, Debug)]
+pub struct Paths {
+    pub config: PathBuf,
+    pub state: PathBuf,
+}
+impl Paths {
+    pub fn discover() -> Result<Self> {
+        if let Some(p) = env::var_os("NEO_HOME") {
+            let root = PathBuf::from(p);
+            ensure!(root.is_absolute(), "NEO_HOME necesita una ruta absoluta");
+            return Ok(Self {
+                config: root.join("neo.toml"),
+                state: root.join("datos"),
+            });
+        }
+        ensure!(home().is_absolute(), "Configura HOME o NEO_HOME");
+        let xdg = |k: &str, d: &str| {
+            env::var_os(k)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| home().join(d))
+        };
+        Ok(Self {
+            config: xdg("XDG_CONFIG_HOME", ".config").join("neo/neo.toml"),
+            state: xdg("XDG_STATE_HOME", ".local/state").join("neo"),
+        })
+    }
+    pub fn load(&self) -> Result<Config> {
+        let cfg = match fs::read_to_string(&self.config) {
+            Ok(s) => toml::from_str::<Config>(&s)
+                .with_context(|| format!("Revisa {}", self.config.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
+            Err(e) => return Err(e.into()),
+        };
+        cfg.validate()?;
+        Ok(cfg)
+    }
+    pub fn install(&self, apply: bool) -> Result<String> {
+        let file = &self.config;
+        if file.try_exists()? {
+            return Ok(format!("Conservo tu configuración en {}", file.display()));
+        }
+        if !apply {
+            return Ok(format!(
+                "Crearía {} con los valores locales. Usa neo instalar --aplicar para escribirlo.",
+                file.display()
+            ));
+        }
+        crate::store::private_dir(file.parent().context("Falta la carpeta de configuración")?)?;
+        crate::store::create_private(file, toml::to_string_pretty(&Config::default())?.as_bytes())?;
+        Ok(format!("Configuración creada en {}", file.display()))
+    }
+}
+impl Config {
+    pub fn model_name(&self) -> &str {
+        if self.modelo.motor.remote() {
+            &self.nvidia.nombre
+        } else {
+            &self.modelo.nombre
+        }
+    }
+    pub fn validate(&self) -> Result<()> {
+        for url in [&self.modelo.url, &self.nvidia.url] {
+            let u = reqwest::Url::parse(url)?;
+            ensure!(
+                u.scheme() == "http"
+                    && matches!(u.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
+                    && u.username().is_empty()
+                    && u.password().is_none()
+                    && u.query().is_none()
+                    && u.fragment().is_none(),
+                "La URL debe ser de bucle local, por ejemplo http://127.0.0.1:8080/v1"
+            );
+        }
+        let m = &self.modelo;
+        ensure!(
+            (1..=32).contains(&m.limite_pasos)
+                && (64..=32768).contains(&m.max_tokens)
+                && (1..=3600).contains(&m.espera_seg),
+            "Revisa los límites de modelo en neo.toml"
+        );
+        let v = &self.voz;
+        ensure!(
+            (1..=32).contains(&v.canales) && (1..=v.canales).contains(&v.canal),
+            "El canal de voz se cuenta desde 1 y no puede superar canales"
+        );
+        ensure!(
+            matches!(v.backend.as_str(), "auto" | "pulse" | "alsa")
+                && (1..=600).contains(&v.segundos),
+            "Revisa el backend de audio y la duración (1 a 600 s)"
+        );
+        for (name, server) in &self.mcp {
+            ensure!(
+                !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')),
+                "Nombre de servidor MCP inválido"
+            );
+            ensure!(
+                server
+                    .variables
+                    .iter()
+                    .all(|s| !s.is_empty()
+                        && s.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())),
+                "Variable MCP inválida"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ajustes_seguros() {
+        let mut c = Config::default();
+        assert!(!c.voz.enviar && !c.modelo.motor.remote() && !c.gentleman.engram);
+        for s in [
+            "http://localhost.example",
+            "https://example.com",
+            "http://127.0.0.1@otro",
+            "http://localhost:8080/?token=p",
+        ] {
+            c.modelo.url = s.to_string();
+            assert!(c.validate().is_err());
+        }
+        c.modelo.url = "http://[::1]:8080/v1".into();
+        assert!(c.validate().is_ok());
+        c.voz.canal = 0;
+        assert!(c.validate().is_err());
+    }
+}

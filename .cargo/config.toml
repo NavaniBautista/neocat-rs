@@ -1,0 +1,3 @@
+[env]
+# whisper-rs incluye las declaraciones de C preparadas para compilar sin libclang.
+WHISPER_DONT_GENERATE_BINDINGS = "1"

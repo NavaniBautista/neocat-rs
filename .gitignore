@@ -1,0 +1,11 @@
+/target/
+/dist/
+.env
+.env.*
+**/*.wav
+**/*.gguf
+**/*.bin
+**/*.log
+**/*.sock
+**/*.db
+**/*.db-*
