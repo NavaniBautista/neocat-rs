@@ -41,6 +41,9 @@ fn resize(master: &File, cols: u16, rows: u16) {
 }
 impl Session {
     fn new(args: &[&str]) -> Self {
+        Self::with(args, |_, _| {})
+    }
+    fn with(args: &[&str], prepare: impl FnOnce(&std::path::Path, &mut Command)) -> Self {
         let dir = std::env::temp_dir().join(format!("interfaz-{}", unique()));
         fs::create_dir_all(dir.join("proyecto")).unwrap();
         let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC;
@@ -50,8 +53,8 @@ impl Session {
         let slave: File = pty::ioctl_tiocgptpeer(&master, flags).unwrap().into();
         fcntl_setfl(&master, fcntl_getfl(&master).unwrap() | OFlags::NONBLOCK).unwrap();
         resize(&master, 110, 30);
-        let child = Command::new(env!("CARGO_BIN_EXE_neo"))
-            .args(args)
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_neo"));
+        cmd.args(args)
             .current_dir(dir.join("proyecto"))
             .env("NEO_HOME", dir.join("config"))
             .env("COLORTERM", "truecolor")
@@ -59,9 +62,9 @@ impl Session {
             .env_remove("NO_COLOR")
             .stdin(slave.try_clone().unwrap())
             .stdout(slave.try_clone().unwrap())
-            .stderr(slave)
-            .spawn()
-            .unwrap();
+            .stderr(slave);
+        prepare(&dir, &mut cmd);
+        let child = cmd.spawn().unwrap();
         Self {
             child,
             master,
@@ -85,8 +88,11 @@ impl Session {
         }
     }
     fn see(&mut self, expected: &str) {
+        self.see_for(expected, 6)
+    }
+    fn see_for(&mut self, expected: &str, seconds: u64) {
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(6) {
+        while start.elapsed() < Duration::from_secs(seconds) {
             self.drain();
             if self.buf.contains(expected) {
                 return;
@@ -151,4 +157,74 @@ fn raton_modelos_teclado_y_cambio_de_tamano() {
     s.send("\r");
     s.see("Lo recordaré");
     s.exit();
+}
+#[cfg(feature = "voz")]
+#[test]
+#[ignore = "Usa Whisper y el audio es-mx.wav de NEO_PRUEBA_WAV en lugar de un dispositivo"]
+fn dictado_desde_f9_y_retirada_desde_shift_f9() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut s = Session::with(&["--sin-animacion"], |dir, cmd| {
+        let wav = std::env::var("NEO_PRUEBA_WAV").unwrap();
+        let mut input = hound::WavReader::open(wav).unwrap();
+        let pcm = input
+            .samples::<i16>()
+            .flat_map(|s| s.unwrap().to_le_bytes())
+            .collect::<Vec<_>>();
+        fs::write(dir.join("ffmpeg.pcm"), pcm).unwrap();
+        let stub = dir.join("ffmpeg");
+        fs::write(
+            &stub,
+            r#"#!/bin/sh
+set -eu
+cat "$0.pcm"
+touch "$0.ok"
+sleep 10
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
+        cmd.env(
+            "PATH",
+            std::env::join_paths([dir, std::path::Path::new("/usr/bin")]).unwrap(),
+        );
+        fs::create_dir(dir.join("config")).unwrap();
+        fs::write(dir.join("config/neo.toml"), "[voz]\nparciales=false\n").unwrap();
+    });
+    s.see("Hola, soy Neo.");
+    s.send("\x1b[20~");
+    s.see("Te escucho");
+    let start = Instant::now();
+    while !s.dir.join("ffmpeg.ok").exists() {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        s.drain();
+        thread::sleep(Duration::from_millis(20));
+    }
+    s.send("\x1b[20~");
+    s.see("Transcribiendo");
+    s.see_for("Revisa el texto", 180);
+    s.see("distancia");
+    s.send("\x1b[20;2~");
+    s.see("Retiré el dictado");
+    s.exit();
+    let project = fs::read_dir(s.dir.join("config/datos/proyectos"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let j: neocat_rs::store::Journal =
+        serde_json::from_slice(&fs::read(project.join("diario.json")).unwrap()).unwrap();
+    assert!(j.history.is_empty());
+}
+
+#[test]
+fn permiso_por_linea_de_comandos_ignora_pegado_y_permite_rechazo() {
+    let mut s = Session::new(&["gentleman", "--doctor"]);
+    s.see("Ctrl+Y autoriza");
+    s.send("\x1b[200~\x19\r\x1b[201~\r");
+    thread::sleep(Duration::from_millis(200));
+    assert!(s.child.try_wait().unwrap().is_none());
+    s.send("n");
+    s.see("Acción rechazada");
+    assert!(!s.child.wait().unwrap().success());
 }

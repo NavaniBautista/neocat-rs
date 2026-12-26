@@ -75,6 +75,14 @@ pub struct Permission {
     pub detail: String,
     pub reply: oneshot::Sender<bool>,
 }
+#[derive(Debug)]
+pub struct Declined;
+impl std::fmt::Display for Declined {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Acción rechazada. No ejecuté esa propuesta.")
+    }
+}
+impl std::error::Error for Declined {}
 pub enum Event {
     State(Mood, String),
     Delta(String),
@@ -103,10 +111,7 @@ impl Sink {
             detail: clean(detail),
             reply,
         }))?;
-        ensure!(
-            wait.await.unwrap_or(false),
-            "Acción rechazada. No ejecuté esa propuesta."
-        );
+        ensure!(wait.await.unwrap_or(false), Declined);
         Ok(())
     }
 }
@@ -205,7 +210,11 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
             Ok(format!("Deshice el último cambio en {}.", change.path))
         }
         Job::Diff => diff(p).await,
-        Job::Command(args) => execute(p, &args, sink, false).await,
+        Job::Command(args) => {
+            let out = execute(p, &args, sink, false).await?;
+            ensure!(out.status.success(), "El comando falló.\n{}", out.summary());
+            Ok(out.summary())
+        }
         Job::Gga => {
             sink.confirm("¿Ejecuto Guardian Angel?", &format!("gga run\nRevisa los archivos preparados en Git. GGA lee .gga y AGENTS.md del proyecto. Usa solo una configuración de confianza.\nModelo solicitado · {} en {}",c.modelo.nombre,c.modelo.url)).await?;
             sink.state(Mood::Test, "Guardian Angel")?;
@@ -323,11 +332,16 @@ pub async fn diff(p: &Project) -> Result<String> {
         "Cambios sin preparar\n{unstaged}\nPreparados para commit\n{index}"
     ))
 }
-async fn execute(p: &Project, args: &[String], sink: &Sink, remote: bool) -> Result<String> {
+async fn execute(
+    p: &Project,
+    args: &[String],
+    sink: &Sink,
+    remote: bool,
+) -> Result<process::Capture> {
     process::check_argv(args)?;
     let line = process::show_argv(args);
     let note = if remote {
-        "\nLa salida se compartirá con NVIDIA."
+        "\nTe pediré permiso antes de compartir la salida con NVIDIA."
     } else {
         ""
     };
@@ -343,7 +357,7 @@ async fn execute(p: &Project, args: &[String], sink: &Sink, remote: bool) -> Res
             cut(&report, 700)
         )))?;
     }
-    Ok(report)
+    Ok(result)
 }
 async fn call_mcp(
     c: &Config,
@@ -567,9 +581,7 @@ async fn chat(
                 Ok(s) => s,
                 Err(e) => {
                     let message = clean(&format!("{e:#}"));
-                    if message.starts_with("Acción rechazada")
-                        || message.starts_with("Se cerró la sesión")
-                    {
+                    if e.is::<Declined>() || sink.0.is_closed() {
                         return Err(e);
                     }
                     sink.send(Event::Activity(format!(
@@ -645,7 +657,9 @@ async fn handle(
         "ejecutar" => {
             let args: Vec<String> = serde_json::from_value(args["argv"].clone())
                 .context("argv debe ser una lista de cadenas")?;
-            execute(p, &args, sink, c.modelo.motor.remote()).await
+            Ok(execute(p, &args, sink, c.modelo.motor.remote())
+                .await?
+                .summary())
         }
         "mcp" => {
             call_mcp(

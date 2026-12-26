@@ -187,3 +187,107 @@ fn solo_una_sesion_por_carpeta() {
     drop(a);
     assert!(!l.p.status().unwrap().activo);
 }
+#[tokio::test]
+async fn pruebas_fallidas_no_cierran_el_plan() {
+    let l = Lab::make();
+    let mut j = Journal::default();
+    j.plan("revisar").unwrap();
+    l.p.persist(&j).unwrap();
+    let (r, n, mut j) = l.run(Job::Command(vec!["false".into()]), true).await;
+    assert_eq!(n, 1);
+    assert!(r.unwrap_err().to_string().contains("Salida · 1"));
+    assert!(j.close().is_err());
+}
+
+#[tokio::test]
+async fn gentle_ai_solo_ejecuta_el_diagnostico_autorizado() {
+    let mut l = Lab::make();
+    l.cfg.gentleman.bin_gentle = l.fixture(
+        "gentle-ai",
+        r#"[ "$#" = 1 ] && [ "$1" = doctor ] || exit 3
+touch visitado
+printf 'diagnóstico listo'"#,
+    );
+    let (r, n, _) = l.run(Job::GentleDoctor, false).await;
+    assert!(r.unwrap_err().is::<neocat_rs::agent::Declined>());
+    assert_eq!(n, 1);
+    assert!(!l.p.root.join("visitado").exists());
+    let (r, n, _) = l.run(Job::GentleDoctor, true).await;
+    assert_eq!(n, 1);
+    assert!(r.unwrap().contains("diagnóstico listo"));
+}
+
+#[tokio::test]
+async fn guardian_angel_solo_valida_el_mismo_indice() {
+    let mut l = Lab::make();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(&l.p.root)
+                .env_clear()
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["init", "-q"]);
+    let mut j = Journal::default();
+    j.plan("Validar el índice").unwrap();
+    l.p.persist(&j).unwrap();
+    l.cfg.gentleman.bin_gga = l.fixture(
+        "gga",
+        r#"
+        [ "$#" = 1 ]
+        [ "$1" = run ]
+        [ "$GGA_PROVIDER" = lmstudio:qwen3.6 ]
+        [ "$LMSTUDIO_HOST" = http://127.0.0.1:8080/v1 ]
+        echo 'revisión lista'
+    "#,
+    );
+    let (r, _, _) = l.run(Job::Gga, true).await;
+    assert!(
+        r.unwrap_err()
+            .to_string()
+            .contains("No hay cambios preparados")
+    );
+    fs::write(l.p.root.join("prueba.rs"), "fn main() {}").unwrap();
+    git(&["add", "prueba.rs"]);
+    let (r, n, j) = l.run(Job::Gga, true).await;
+    assert!(r.unwrap().contains("revisión lista"));
+    assert_eq!(n, 1);
+    assert!(j.feature.unwrap().evidence[0].contains("prueba.rs"));
+    l.cfg.gentleman.bin_gga = l.fixture("gga", "echo otro > prueba.rs\ngit add prueba.rs");
+    let (r, _, j) = l.run(Job::Gga, true).await;
+    assert!(r.unwrap_err().to_string().contains("índice cambió"));
+    assert_eq!(j.feature.unwrap().evidence.len(), 1);
+}
+
+#[tokio::test]
+async fn solo_carga_la_skill_elegida_y_evade_enlaces_externos() {
+    let mut l = Lab::make();
+    let root = l.p.root.join("skills");
+    fs::create_dir_all(root.join("pruebas")).unwrap();
+    fs::create_dir_all(root.join("enlace")).unwrap();
+    fs::write(root.join("pruebas/SKILL.md"), "EJEMPLO_DE_SKILL").unwrap();
+    fs::write(l.dir.join("privada"), "fuera").unwrap();
+    std::os::unix::fs::symlink(l.dir.join("privada"), root.join("enlace/SKILL.md")).unwrap();
+    let catalog = gentle::skills(&l.cfg, &l.p);
+    assert_eq!(catalog.len(), 1);
+    assert!(gentle::skill_text(&l.cfg, &l.p, "enlace").is_err());
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"
+        for arg;do file=$arg;done
+        if grep -q 'EJEMPLO_DE_SKILL' "$file"; then echo leída; else echo ausente; fi
+    "#,
+    );
+    assert_eq!(l.run(chat(Mode::Read), true).await.0.unwrap(), "ausente");
+    let job = Job::Chat {
+        prompt: "prueba".into(),
+        skill: Some("pruebas".into()),
+        mode: Mode::Read,
+    };
+    assert_eq!(l.run(job, true).await.0.unwrap(), "leída");
+}

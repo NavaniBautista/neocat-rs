@@ -487,7 +487,7 @@ impl App {
                         }
                         Err(e) => {
                             let msg = format!("{e:#}");
-                            if msg.starts_with("Acción rechazada") {
+                            if e.is::<crate::agent::Declined>() {
                                 self.add(Kind::Note, msg);
                                 self.pose(Mood::Idle, "Acción rechazada");
                             } else {
@@ -788,8 +788,8 @@ impl App {
             self.prefix = true;
             return Ok(());
         }
-        if k == F(9) && self.task.is_none() {
-            if shift {
+        if matches!(k, F(9) | F(21)) && self.task.is_none() {
+            if shift || k == F(21) {
                 if self.voice.is_some() {
                     self.cancel()?;
                 } else if self.input.undo_voice() {

@@ -5,8 +5,10 @@ use crate::{
 };
 use anyhow::{Result, bail};
 use crossterm::{
-    event::{self, KeyCode, KeyEventKind, KeyModifiers},
-    terminal,
+    event::{
+        self, DisableBracketedPaste, EnableBracketedPaste, KeyCode, KeyEventKind, KeyModifiers,
+    },
+    execute, terminal,
 };
 use std::{
     io::{self, IsTerminal},
@@ -16,6 +18,7 @@ use std::{
 struct Raw;
 impl Drop for Raw {
     fn drop(&mut self) {
+        let _ = execute!(io::stderr(), DisableBracketedPaste);
         let _ = terminal::disable_raw_mode();
     }
 }
@@ -27,13 +30,14 @@ async fn permission(p: &Project, title: &str, detail: &str) -> Result<bool> {
         );
         return Ok(false);
     }
+    execute!(io::stderr(), EnableBracketedPaste)?;
+    let _guard = Raw;
     eprintln!(
         "\n/\\_/\\   {}\n\n{}\n\nCtrl+Y autoriza una vez · N o Esc rechaza",
         clean(title),
         clean(detail)
     );
     terminal::enable_raw_mode()?;
-    let _guard = Raw;
     loop {
         if p.take_stop() {
             return Ok(false);
