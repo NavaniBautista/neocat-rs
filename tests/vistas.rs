@@ -1,0 +1,119 @@
+use neocat_rs::{
+    agent::{Mood, Permission},
+    config::Config,
+    store::{Journal, Project},
+    ui::{
+        app::{App, Kind, Overlay},
+        screen::{Hit, width},
+        view::view,
+    },
+};
+fn app() -> App {
+    let p = Project {
+        root: "/prueba".into(),
+        state: "/prueba".into(),
+        key: "demo".into(),
+        name: "árbol-🐱".into(),
+    };
+    App::new(p, Config::default(), Journal::default(), false)
+}
+#[test]
+fn ancho_del_editor_y_permiso_visibles() {
+    let mut a = app();
+    let text = "línea 1\n🎵 ñ 🧑‍💻\n".repeat(7);
+    for (w, h) in [
+        (1, 1),
+        (9, 25),
+        (24, 20),
+        (25, 10),
+        (30, 12),
+        (35, 18),
+        (44, 19),
+        (58, 20),
+        (66, 24),
+        (75, 26),
+        (76, 24),
+        (80, 24),
+        (90, 20),
+        (120, 42),
+        (220, 60),
+    ] {
+        a.panel = None;
+        a.input.set(text.clone());
+        let screen = view(&a, w, h, false);
+        if w < 25 || h < 10 {
+            assert!(screen.cursor.is_none());
+            continue;
+        }
+        let (x, y) = screen.cursor.unwrap();
+        assert!(x < w && y < h);
+        for row in screen.plain().lines() {
+            assert!(width(row) <= w, "{row:?} supera {w}");
+        }
+        let (reply, _) = tokio::sync::oneshot::channel();
+        a.panel = Some(Overlay::Consent(Permission {
+            title: "¿Ejecuto?".into(),
+            detail: "+nueva versión\n".repeat(90),
+            reply,
+        }));
+        a.mood = Mood::Ask;
+        let f = view(&a, w, h, false);
+        assert!(f.plain().contains("Ctrl+Y"));
+        assert!(f.plain().contains("Rechazar"));
+        assert!(f.cursor.is_none());
+        assert!(f.scroll_max > 0);
+        assert!(f.zones.iter().any(|z| z.action == Hit::Reject));
+        a.panel = Some(Overlay::Models { index: 3 });
+        assert!(view(&a, w, h, false).plain().contains("NVIDIA"));
+        a.panel = Some(Overlay::Text {
+            title: "Teclado".into(),
+            body: text.clone(),
+        });
+        assert!(view(&a, w, h, true).plain().contains("Volver"));
+    }
+}
+#[test]
+fn bajo_movimiento_y_gato_con_teclado() {
+    let mut a = app();
+    a.cfg.ui.reduced_motion = true;
+    for (w, h) in [(120, 34), (80, 24), (42, 20)] {
+        for m in [Mood::Think, Mood::Type, Mood::Happy, Mood::Pet, Mood::Idle] {
+            a.mood = m;
+            a.tick = 0;
+            let frame = view(&a, w, h, false);
+            a.tick = 37;
+            assert!(frame == view(&a, w, h, false));
+            let hit = frame
+                .zones
+                .iter()
+                .find(|z| z.action == Hit::Cat && z.h > 1)
+                .unwrap();
+            assert_eq!(frame.hit(hit.x + 3, hit.y + 1), Some(Hit::Cat));
+        }
+    }
+    a.add(Kind::Cat, "Fin del turno");
+    a.show_cat = false;
+    assert!(view(&a, 42, 19, true).plain().contains("Fin del turno"));
+}
+#[test]
+fn no_acepta_por_voz_ni_con_enter() {
+    use crossterm::event::{KeyCode as C, KeyEvent as K, KeyModifiers as M};
+    let mut a = app();
+    let (reply, mut rx) = tokio::sync::oneshot::channel();
+    a.panel = Some(Overlay::Consent(Permission {
+        title: "¿Ejecuto?".into(),
+        detail: "cargo test".into(),
+        reply,
+    }));
+    let frame = view(&a, 100, 26, false);
+    a.paste("sí\n\u{19}").unwrap();
+    for c in [C::F(9), C::Enter, C::Char('y'), C::Char('s')] {
+        a.key(K::new(c, M::NONE), &frame).unwrap();
+        assert!(matches!(
+            rx.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+    }
+    a.key(K::new(C::Esc, M::NONE), &frame).unwrap();
+    assert!(!rx.try_recv().unwrap());
+}

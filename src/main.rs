@@ -33,6 +33,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Ensaya los permisos con el gato sin modelos, micrófono ni escrituras en el proyecto.
+    Demo,
+    /// Abre o retoma una sesión de tmux por carpeta.
+    Tmux,
+    /// Abre la interfaz de conversación.
+    #[command(alias = "attach")]
+    Abrir,
     /// Comprueba herramientas, pesos y conectividad local sin grabar por defecto.
     Doctor {
         #[arg(long, conflicts_with = "sin_mic")]
@@ -140,10 +147,17 @@ async fn run() -> Result<()> {
         cfg.modelo.motor = m;
     }
     cfg.ui.reduced_motion |= args.sin_animacion;
-    if let Some(auto) = p.journal()?.auto_voice {
+    if matches!(
+        args.comando,
+        Some(Action::Voz { .. } | Action::Doctor { .. })
+    ) && let Some(auto) = p.journal()?.auto_voice
+    {
         cfg.voz.enviar = auto;
     }
     let result = match args.comando {
+        None | Some(Action::Abrir) => return neocat_rs::ui::run(cfg, p, false).await,
+        Some(Action::Demo) => return neocat_rs::ui::run(cfg, p, true).await,
+        Some(Action::Tmux) => return neocat_rs::ui::tmux(&p),
         Some(Action::Voz { accion }) => match accion {
             Voz::Estado => voice::info(&cfg.voz),
             Voz::Transcribir { archivo } => voice::wav(&cfg.voz, &p, &archivo).await?,
