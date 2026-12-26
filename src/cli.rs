@@ -59,7 +59,9 @@ async fn permission(p: &Project, title: &str, detail: &str) -> Result<bool> {
 pub async fn run(job: Job, c: &Config, p: &Project) -> Result<String> {
     let _lock = p.lock()?;
     let mut journal = p.journal()?;
-    let mut task = Running::start(job, c, p, &journal);
+    let mut config = c.clone();
+    journal.preferences(&mut config);
+    let mut task = Running::start(job, &config, p, &journal);
     let mut interval = tokio::time::interval(Duration::from_millis(180));
     loop {
         tokio::select! {
@@ -79,6 +81,29 @@ pub async fn run(job: Job, c: &Config, p: &Project) -> Result<String> {
             }
             _=interval.tick()=>if p.take_stop(){bail!("Turno interrumpido.")},
             _=tokio::signal::ctrl_c()=>bail!("Turno interrumpido."),
+        }
+    }
+}
+pub async fn events(p: &Project, json: bool) -> Result<()> {
+    use std::io::Write;
+    let mut last = String::new();
+    let mut tick = tokio::time::interval(Duration::from_millis(160));
+    loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c()=>return Ok(()),
+            _ = tick.tick()=>{
+                let s=p.status()?;
+                let line=if json {serde_json::to_string(&s)?}else{
+                    format!("{} · {}  {}",s.proyecto,s.estado,s.detalle)
+                };
+                if line!=last{
+                    if let Err(e)=writeln!(io::stdout().lock(),"{}",clean(&line)){
+                        if e.kind()==io::ErrorKind::BrokenPipe {return Ok(());}
+                        return Err(e.into())
+                    }
+                    last=line;
+                }
+            }
         }
     }
 }

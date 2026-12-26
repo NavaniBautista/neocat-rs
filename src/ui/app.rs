@@ -41,6 +41,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("skill", "Elegir una skill para el siguiente turno"),
     ("modelos", "Seleccionar modelo"),
     ("pensar", "Cambiar entre rápido y profundo"),
+    ("internet", "Controlar las consultas web"),
+    ("web", "Consultar una URL o buscar en la web"),
     ("voz", "Ver o cambiar el modo de dictado"),
     ("mimos", "Acariciar a Neo"),
     ("movimiento", "Activar o quitar la animación"),
@@ -103,9 +105,7 @@ pub struct App {
 impl App {
     pub fn new(project: Project, mut cfg: Config, journal: Journal, demo: bool) -> Self {
         let now = Instant::now();
-        if let Some(v) = journal.auto_voice {
-            cfg.voz.enviar = v;
-        }
+        journal.preferences(&mut cfg);
         let mut a = Self {
             project,
             cfg,
@@ -524,7 +524,27 @@ impl App {
             "ayuda" | "help" => self.panel("Atajos y comandos", HELP),
             "mimos" => self.pose(Mood::Pet, "¡Gracias por los mimos!"),
             "movimiento" => self.cfg.ui.reduced_motion = !self.cfg.ui.reduced_motion,
-            "pensar" => self.cfg.modelo.pensar = !self.cfg.modelo.pensar,
+            "pensar" => {
+                self.journal.set_thinking(&mut self.cfg, arg)?;
+                self.persist()?;
+                self.pose(
+                    Mood::Idle,
+                    if self.cfg.modelo.pensar {
+                        "Razonamiento profundo"
+                    } else {
+                        "Respuesta rápida"
+                    },
+                );
+            }
+            "internet" => {
+                if !arg.is_empty() {
+                    self.cfg.web.modo = self.cfg.web.modo.select(arg)?;
+                    self.journal.internet = Some(self.cfg.web.modo);
+                    self.persist()?;
+                }
+                self.panel("Consultas de internet", self.cfg.web.report());
+            }
+            "web" => self.start(Job::Web(required()?.into())),
             "cambios" => self.start(Job::Diff),
             "deshacer" => self.start(Job::Undo),
             "nueva" => {
@@ -904,7 +924,8 @@ impl App {
             Hit::Submit => self.submit()?,
             Hit::Focus => self.input.cursor = self.input.text.len(),
             Hit::Motion => self.cfg.ui.reduced_motion = !self.cfg.ui.reduced_motion,
-            Hit::Think => self.cfg.modelo.pensar = !self.cfg.modelo.pensar,
+            Hit::Think if !self.demo => self.command("pensar")?,
+            Hit::Web if !self.demo => self.command("internet")?,
             Hit::Read => {
                 self.mode = if self.mode == Mode::Read {
                     Mode::Work

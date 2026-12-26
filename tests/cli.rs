@@ -120,3 +120,24 @@ fn reconoce_espanol_de_mexico() {
         "cuál es la distancia entre la tierra y la luna cuál es la montaña más alta de la tierra"
     );
 }
+#[test]
+fn preferencias_locales_separadas_y_web_sin_permiso_en_tuberias() {
+    let lab = Lab::new();
+    assert!(lab.ok("uno", &["internet"]).contains("Web · pregunta"));
+    lab.ok("uno", &["internet", "automatico"]);
+    lab.ok("uno", &["pensar", "maximo"]);
+    lab.ok("uno", &["voz", "modo", "cambiar"]);
+    assert!(lab.ok("uno", &["internet"]).contains("Web · auto"));
+    assert!(lab.ok("dos", &["internet"]).contains("Web · pregunta"));
+    assert!(lab.ok("uno", &["pensar"]).contains("máximo"));
+    assert!(lab.ok("dos", &["pensar"]).contains("bajo"));
+    assert!(lab.ok("uno", &["voz", "modo"]).contains("mandar"));
+    assert!(lab.ok("dos", &["voz", "modo"]).contains("esperar"));
+    let r = lab
+        .cmd("dos")
+        .args(["web", "https://docs.rs/"])
+        .output()
+        .unwrap();
+    assert!(!r.status.success());
+    assert!(String::from_utf8_lossy(&r.stderr).contains("autorización"));
+}

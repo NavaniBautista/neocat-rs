@@ -291,3 +291,59 @@ async fn solo_carga_la_skill_elegida_y_evade_enlaces_externos() {
     };
     assert_eq!(l.run(job, true).await.0.unwrap(), "leída");
 }
+#[tokio::test]
+async fn web_pregunta_antes_de_hacer_una_consulta_y_respeta_los_dominios() {
+    use neocat_rs::config::Internet;
+    let mut l = Lab::make();
+    l.cfg.web.bin_curl = l.fixture(
+        "curl",
+        r#"
+        [ "$1" = --disable ]
+        for arg; do url=$arg; done
+        [ "$url" = 'https://docs.rs/serde/' ]
+        touch leido
+        printf '<h1>Documentación</h1><script>oculto</script>\n200\ntext/html; charset=utf-8'
+    "#,
+    );
+    let job = || Job::Web("https://docs.rs/serde/".into());
+    let (r, n, _) = l.run(job(), false).await;
+    assert!(r.is_err());
+    assert_eq!(n, 1);
+    assert!(!l.p.root.join("leido").exists());
+    let (r, n, _) = l.run(job(), true).await;
+    let text = r.unwrap();
+    assert_eq!(n, 1);
+    assert!(text.contains("Documentación") && !text.contains("oculto"));
+    l.cfg.web.modo = Internet::Automatico;
+    let (r, n, _) = l.run(job(), false).await;
+    assert!(r.is_ok());
+    assert_eq!(n, 0);
+    let (r, n, _) = l.run(Job::Web("https://ejemplo.test/".into()), true).await;
+    assert!(r.is_err());
+    assert_eq!(n, 0);
+    l.cfg.web.modo = Internet::Apagado;
+    assert!(l.run(job(), true).await.0.is_err());
+}
+#[tokio::test]
+async fn una_redireccion_no_se_toma_como_documentacion() {
+    let mut l = Lab::make();
+    l.cfg.web.bin_curl = l.fixture("curl", r#"printf 'otra página\n302\ntext/plain'"#);
+    let (r, _, _) = l.run(Job::Web("https://docs.rs/".into()), true).await;
+    assert!(r.unwrap_err().to_string().contains("302"));
+}
+#[test]
+fn parar_todas_excluye_carpetas_inactivas() {
+    let l = Lab::make();
+    let paths = Paths {
+        config: l.dir.join("neo.toml"),
+        state: l.dir.join("datos"),
+    };
+    let otro = Project::at(&paths, &l.dir).unwrap();
+    let _uno = l.p.lock().unwrap();
+    let _dos = otro.lock().unwrap();
+    assert_eq!(Project::stop_all(&paths).unwrap(), 2);
+    assert!(l.p.take_stop() && otro.take_stop());
+    drop(_dos);
+    assert_eq!(Project::stop_all(&paths).unwrap(), 1);
+    assert!(!otro.take_stop());
+}

@@ -1,5 +1,5 @@
 use crate::{
-    config::Config,
+    config::{Config, Internet},
     gentle::{self, Memory},
     model::{self, Call},
     process,
@@ -59,6 +59,7 @@ pub enum Job {
     },
     Undo,
     Command(Vec<String>),
+    Web(String),
     Gga,
     GentleDoctor,
     Diff,
@@ -210,6 +211,7 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
             Ok(format!("Deshice el último cambio en {}.", change.path))
         }
         Job::Diff => diff(p).await,
+        Job::Web(query) => web(c, p, &query, sink).await,
         Job::Command(args) => {
             let out = execute(p, &args, sink, false).await?;
             ensure!(out.status.success(), "El comando falló.\n{}", out.summary());
@@ -359,6 +361,19 @@ async fn execute(
     }
     Ok(result)
 }
+async fn web(c: &Config, p: &Project, input: &str, sink: &Sink) -> Result<String> {
+    let req = crate::web::Request::from_input(&c.web, input)?;
+    if c.web.modo == Internet::Pregunta {
+        sink.confirm(
+            "¿Consulto esta página?",
+            &format!("GET {}\n\nEl sitio recibirá la ruta y los parámetros de esta dirección. Revisa que no haya datos privados.",req.address()),
+        ).await?;
+    }
+    sink.state(Mood::Read, "Consultando una página web")?;
+    let doc = req.fetch(&c.web, &p.root).await?;
+    sink.send(Event::Activity(format!("Web · {}", req.host())))?;
+    Ok(doc)
+}
 async fn call_mcp(
     c: &Config,
     p: &Project,
@@ -421,6 +436,14 @@ fn catalog(c: &Config, mode: Mode) -> Vec<Value> {
                 &["argv"],
             ),
         ]);
+        if !c.modelo.motor.remote() && c.web.modo != Internet::Apagado && !c.web.dominios.is_empty()
+        {
+            tools.push(tool(
+                "web",
+                &format!("Lee una URL HTTPS o busca con palabras públicas en DuckDuckGo. Nunca incluyas datos privados, rutas locales ni código del proyecto. Cita la URL al responder. Dominios permitidos: {}.",c.web.dominios.join(", ")),
+                json!({"consulta":txt}), &["consulta"],
+            ));
+        }
         if !c.mcp.is_empty() && !c.modelo.motor.remote() {
             let registered = c
                 .mcp
@@ -615,6 +638,7 @@ async fn handle(
         |key: &str, default: usize| args[key].as_u64().map(|n| n as usize).unwrap_or(default);
     let name = call.herramienta.as_str();
     match name {
+        "web" => web(c, p, field("consulta")?, sink).await,
         "leer" | "listar" | "buscar" => {
             let path = if name == "buscar" {
                 field("texto")?

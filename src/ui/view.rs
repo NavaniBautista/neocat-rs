@@ -597,9 +597,18 @@ fn footer(f: &mut Frame, a: &App, top: usize) -> usize {
             Hit::Think,
         );
         f.button(x + 30, ybottom, "F1 ayuda", SUB, Hit::Help);
-        if w >= 100 {
+        if w >= 90 {
             f.button(
-                x + 42,
+                x + 41,
+                ybottom,
+                &format!("Web {}", a.cfg.web.modo.label()),
+                SUB,
+                Hit::Web,
+            );
+        }
+        if w >= 106 {
+            f.button(
+                x + 57,
                 ybottom,
                 if a.cfg.ui.reduced_motion {
                     "Sin animación"

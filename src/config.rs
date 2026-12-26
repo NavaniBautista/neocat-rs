@@ -37,7 +37,73 @@ pub struct Config {
     pub voz: Voice,
     pub ui: Display,
     pub gentleman: Gentleman,
+    pub web: Web,
     pub mcp: BTreeMap<String, Mcp>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Internet {
+    Apagado,
+    #[default]
+    Pregunta,
+    Automatico,
+}
+impl Internet {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Apagado => "apagada",
+            Self::Pregunta => "pregunta",
+            Self::Automatico => "auto",
+        }
+    }
+    pub fn select(self, mode: &str) -> Result<Self> {
+        Ok(match mode {
+            "pregunta" => Self::Pregunta,
+            "automatico" | "automático" => Self::Automatico,
+            "apagado" => Self::Apagado,
+            "cambiar" if self == Self::Pregunta => Self::Automatico,
+            "cambiar" => Self::Pregunta,
+            _ => anyhow::bail!("Usa pregunta, automatico, apagado o cambiar"),
+        })
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Web {
+    pub modo: Internet,
+    pub dominios: Vec<String>,
+    pub bin_curl: PathBuf,
+}
+impl Default for Web {
+    fn default() -> Self {
+        Self {
+            modo: Internet::Pregunta,
+            bin_curl: "curl".into(),
+            dominios: [
+                "doc.rust-lang.org",
+                "docs.rs",
+                "crates.io",
+                "developer.mozilla.org",
+                "github.com",
+                "raw.githubusercontent.com",
+                "hackage.haskell.org",
+                "docs.python.org",
+                "modelcontextprotocol.io",
+                "lite.duckduckgo.com",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        }
+    }
+}
+impl Web {
+    pub fn report(&self) -> String {
+        format!(
+            "Web · {}\n\n/internet pregunta    Pido permiso para cada consulta.\n/internet automatico  Consulto los dominios elegidos sin preguntar.\n/internet apagado     Desactivo la herramienta web.\n\nDominios de neo.toml\n{}\n\nEsta preferencia solo controla las lecturas web. NVIDIA, MCP y los programas que autorices tienen sus propios permisos.",
+            self.modo.label(),
+            self.dominios.join(", ")
+        )
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -252,6 +318,21 @@ impl Config {
             );
         }
         let m = &self.modelo;
+        for domain in &self.web.dominios {
+            ensure!(
+                domain.contains('.')
+                    && domain.split('.').all(|s| !s.is_empty()
+                        && !s.starts_with('-')
+                        && !s.ends_with('-')
+                        && s.bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+                    && !domain.ends_with(".local")
+                    && !domain.ends_with(".localhost")
+                    && reqwest::Url::parse(&format!("https://{domain}/"))?.domain()
+                        == Some(domain.as_str()),
+                "Escribe dominios completos en minúsculas en web.dominios"
+            );
+        }
         ensure!(
             (1..=32).contains(&m.limite_pasos)
                 && (64..=32768).contains(&m.max_tokens)

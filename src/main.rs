@@ -65,6 +65,19 @@ enum Action {
     Revisar { texto: String },
     /// Muestra los cambios rastreados por Git.
     Cambios,
+    /// Consulta una dirección HTTPS o busca palabras en la web.
+    Web { consulta: String },
+    /// Ajusta las lecturas de sitios permitidos para esta carpeta.
+    Internet {
+        #[arg(value_parser=["pregunta","automatico","apagado","cambiar"])]
+        modo: Option<String>,
+    },
+    /// Elige el razonamiento local para esta carpeta.
+    #[command(alias = "think")]
+    Pensar {
+        #[arg(value_parser=["bajo","maximo","cambiar"])]
+        modo: Option<String>,
+    },
     /// Propone revertir el último cambio de Neo.
     Deshacer,
     /// Enumera las skills disponibles para el siguiente turno.
@@ -101,8 +114,18 @@ enum Action {
         #[arg(long)]
         json: bool,
     },
+    /// Sigue los cambios de actividad hasta Ctrl+C.
+    #[command(alias = "events")]
+    Eventos {
+        #[arg(long)]
+        json: bool,
+    },
     /// Interrumpe el trabajo en esta carpeta.
-    Parar,
+    Parar {
+        /// Interrumpe los turnos activos en todos tus proyectos de Neo.
+        #[arg(long)]
+        todas: bool,
+    },
     /// Guarda una decisión en la memoria local del proyecto.
     Recordar { texto: String },
     /// Consulta las decisiones anteriores.
@@ -128,8 +151,8 @@ enum Voz {
     Probar,
     /// Guarda la preferencia en esta carpeta.
     Modo {
-        #[arg(value_parser=["esperar","mandar"])]
-        modo: String,
+        #[arg(value_parser=["esperar","mandar","cambiar"])]
+        modo: Option<String>,
     },
     /// Vocabulario de esta carpeta para Whisper.
     Pistas,
@@ -149,10 +172,14 @@ async fn run() -> Result<()> {
     cfg.ui.reduced_motion |= args.sin_animacion;
     if matches!(
         args.comando,
-        Some(Action::Voz { .. } | Action::Doctor { .. })
-    ) && let Some(auto) = p.journal()?.auto_voice
-    {
-        cfg.voz.enviar = auto;
+        Some(
+            Action::Voz { .. }
+                | Action::Doctor { .. }
+                | Action::Internet { .. }
+                | Action::Pensar { .. }
+        )
+    ) {
+        p.journal()?.preferences(&mut cfg);
     }
     let result = match args.comando {
         None | Some(Action::Abrir) => return neocat_rs::ui::run(cfg, p, false).await,
@@ -164,11 +191,22 @@ async fn run() -> Result<()> {
             Voz::Probar => voice::check_mic(&cfg.voz, &p).await?,
             Voz::Pistas => voice::hints(&p).await,
             Voz::Modo { modo } => {
-                let _lease = p.lock()?;
-                let mut j = p.journal()?;
-                j.auto_voice = Some(modo == "mandar");
-                p.persist(&j)?;
-                format!("Dictado · {modo}")
+                if let Some(modo) = modo {
+                    let _lease = p.lock()?;
+                    let mut j = p.journal()?;
+                    j.preferences(&mut cfg);
+                    cfg.voz.enviar = if modo == "cambiar" {
+                        !cfg.voz.enviar
+                    } else {
+                        modo == "mandar"
+                    };
+                    j.auto_voice = Some(cfg.voz.enviar);
+                    p.persist(&j)?;
+                }
+                format!(
+                    "Dictado · {}",
+                    if cfg.voz.enviar { "mandar" } else { "esperar" }
+                )
             }
         },
         Some(Action::Doctor { mic, .. }) => {
@@ -195,6 +233,11 @@ async fn run() -> Result<()> {
                         .unwrap_or_else(|e| e.to_string())
                 ));
             }
+            report.push_str(&format!(
+                "\nWeb · {} · curl {}",
+                cfg.web.modo.label(),
+                ready(executable(&cfg.web.bin_curl).is_some())
+            ));
             if !local && !gguf {
                 report.push_str(
                     "\nConfigura los pesos y llama-completion en neo.toml o inicia llama-server.",
@@ -240,6 +283,31 @@ async fn run() -> Result<()> {
             .await?
         }
         Some(Action::Cambios) => cli::run(Job::Diff, &cfg, &p).await?,
+        Some(Action::Web { consulta }) => cli::run(Job::Web(consulta), &cfg, &p).await?,
+        Some(Action::Internet { modo }) => {
+            if let Some(modo) = modo {
+                let _lease = p.lock()?;
+                let mut j = p.journal()?;
+                j.preferences(&mut cfg);
+                cfg.web.modo = cfg.web.modo.select(&modo)?;
+                j.internet = Some(cfg.web.modo);
+                p.persist(&j)?;
+            }
+            cfg.web.report()
+        }
+        Some(Action::Pensar { modo }) => {
+            if let Some(modo) = modo {
+                let _lease = p.lock()?;
+                let mut j = p.journal()?;
+                j.preferences(&mut cfg);
+                j.set_thinking(&mut cfg, &modo)?;
+                p.persist(&j)?;
+            }
+            format!(
+                "Razonamiento local · {}",
+                if cfg.modelo.pensar { "máximo" } else { "bajo" }
+            )
+        }
         Some(Action::Deshacer) => cli::run(Job::Undo, &cfg, &p).await?,
         Some(Action::Skills) => gentle::catalog(&cfg, &p),
         Some(Action::Gentleman { doctor }) => {
@@ -290,7 +358,12 @@ async fn run() -> Result<()> {
                 format!("{} · {}  {}", s.proyecto, s.estado, s.detalle)
             }
         }
-        Some(Action::Parar) => if p.stop()? {
+        Some(Action::Eventos { json }) => return cli::events(&p, json).await,
+        Some(Action::Parar { todas: true }) => format!(
+            "Proyectos a los que pedí parar · {}",
+            Project::stop_all(&paths)?
+        ),
+        Some(Action::Parar { todas: false }) => if p.stop()? {
             "Le pedí a Neo que se detenga."
         } else {
             "Neo está en reposo."

@@ -7,4 +7,5 @@ pub mod process;
 pub mod store;
 pub mod ui;
 pub mod voice;
+pub mod web;
 pub mod workspace;

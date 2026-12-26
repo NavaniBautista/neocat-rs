@@ -47,6 +47,7 @@ pub enum Hit {
     Select(usize),
     Motion,
     Think,
+    Web,
     Read,
     Stop,
     Close,

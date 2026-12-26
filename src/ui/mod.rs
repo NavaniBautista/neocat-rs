@@ -107,14 +107,9 @@ pub async fn run(cfg: Config, p: Project, demo: bool) -> Result<()> {
         let size = terminal::size()?;
         if last_status.elapsed() >= Duration::from_millis(250) {
             last_status = Instant::now();
-            if !demo && a.project.take_stop() {
-                if a.busy() {
-                    a.cancel()?;
-                    dirty = true;
-                } else {
-                    a.quit = true;
-                    continue;
-                }
+            if !demo && a.project.take_stop() && a.busy() {
+                a.cancel()?;
+                dirty = true;
             }
         }
         if a.busy() {

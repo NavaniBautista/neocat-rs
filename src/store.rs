@@ -1,4 +1,4 @@
-use crate::config::Paths;
+use crate::config::{Config, Internet, Paths};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -208,6 +208,34 @@ impl Project {
         save(&self.state.join("parar"), &true)?;
         Ok(true)
     }
+    pub fn stop_all(paths: &Paths) -> Result<usize> {
+        use std::os::unix::ffi::OsStringExt;
+        let base = paths.state.join("proyectos");
+        if !base.try_exists()? {
+            return Ok(0);
+        }
+        let mut count = 0;
+        for entry in fs::read_dir(base)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let Ok(bytes) = fs::read(entry.path().join("raiz")) else {
+                continue;
+            };
+            let root = PathBuf::from(std::ffi::OsString::from_vec(bytes));
+            if !root.is_absolute() || key(&root) != entry.file_name().to_string_lossy() {
+                continue;
+            }
+            if let Ok(p) = Self::at(paths, &root)
+                && p.state == entry.path()
+                && p.stop()?
+            {
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
     pub fn take_stop(&self) -> bool {
         fs::remove_file(self.state.join("parar")).is_ok()
     }
@@ -243,6 +271,8 @@ pub struct Journal {
     pub sessions: Vec<Session>,
     pub changes: Vec<Change>,
     pub auto_voice: Option<bool>,
+    pub internet: Option<Internet>,
+    pub thinking: Option<bool>,
     pub starts: u32,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -291,6 +321,28 @@ impl Feature {
     }
 }
 impl Journal {
+    pub fn preferences(&self, cfg: &mut Config) {
+        if let Some(flag) = self.auto_voice {
+            cfg.voz.enviar = flag;
+        }
+        if let Some(mode) = self.internet {
+            cfg.web.modo = mode;
+        }
+        if let Some(flag) = self.thinking {
+            cfg.modelo.pensar = flag;
+        }
+    }
+    pub fn set_thinking(&mut self, cfg: &mut Config, arg: &str) -> Result<()> {
+        let enabled = match arg {
+            "maximo" | "máximo" | "profundo" => true,
+            "bajo" | "rapido" | "rápido" => false,
+            "cambiar" | "" => !cfg.modelo.pensar,
+            _ => bail!("Usa bajo, maximo o cambiar"),
+        };
+        self.thinking = Some(enabled);
+        cfg.modelo.pensar = enabled;
+        Ok(())
+    }
     pub fn remember(&mut self, text: &str) -> Result<()> {
         ensure!(
             !text.trim().is_empty() && text.len() <= 3000,
