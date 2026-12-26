@@ -4,8 +4,10 @@ use neocat_rs::{
     agent::{Job, Mode},
     cli,
     config::{Motor, Paths},
-    gentle,
+    config::{executable, expand},
+    gentle, model,
     store::{Project, clean},
+    voice,
 };
 use std::path::PathBuf;
 
@@ -31,6 +33,18 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Comprueba herramientas, pesos y conectividad local sin grabar por defecto.
+    Doctor {
+        #[arg(long, conflicts_with = "sin_mic")]
+        mic: bool,
+        #[arg(long)]
+        sin_mic: bool,
+    },
+    /// Dictado y transcripción locales.
+    Voz {
+        #[command(subcommand)]
+        accion: Voz,
+    },
     /// Habla con Neo desde una línea. En una tubería solo se permiten lecturas.
     #[command(alias = "ask")]
     Preguntar {
@@ -97,6 +111,22 @@ enum Action {
     /// Lista las sesiones de este proyecto.
     Sesiones,
 }
+#[derive(Subcommand)]
+enum Voz {
+    /// Modelos, entrada y modo.
+    Estado,
+    /// Lee un WAV PCM de 16 kHz. No lo envía al agente.
+    Transcribir { archivo: PathBuf },
+    /// Graba una muestra de un segundo para medir el nivel.
+    Probar,
+    /// Guarda la preferencia en esta carpeta.
+    Modo {
+        #[arg(value_parser=["esperar","mandar"])]
+        modo: String,
+    },
+    /// Vocabulario de esta carpeta para Whisper.
+    Pistas,
+}
 async fn run() -> Result<()> {
     let args = Cli::parse();
     let paths = Paths::discover()?;
@@ -110,7 +140,54 @@ async fn run() -> Result<()> {
         cfg.modelo.motor = m;
     }
     cfg.ui.reduced_motion |= args.sin_animacion;
+    if let Some(auto) = p.journal()?.auto_voice {
+        cfg.voz.enviar = auto;
+    }
     let result = match args.comando {
+        Some(Action::Voz { accion }) => match accion {
+            Voz::Estado => voice::info(&cfg.voz),
+            Voz::Transcribir { archivo } => voice::wav(&cfg.voz, &p, &archivo).await?,
+            Voz::Probar => voice::check_mic(&cfg.voz, &p).await?,
+            Voz::Pistas => voice::hints(&p).await,
+            Voz::Modo { modo } => {
+                let _lease = p.lock()?;
+                let mut j = p.journal()?;
+                j.auto_voice = Some(modo == "mandar");
+                p.persist(&j)?;
+                format!("Dictado · {modo}")
+            }
+        },
+        Some(Action::Doctor { mic, .. }) => {
+            let ready = |v: bool| if v { "disponible" } else { "no disponible" };
+            let local = model::health(&cfg).await.is_ok();
+            let gguf =
+                executable(&cfg.modelo.binario).is_some() && expand(&cfg.modelo.pesos).is_file();
+            let mut report = format!(
+                "Neo · {} · {}\nConfiguración · {}\nServidor local · {}\nGGUF y llama-completion · {}\nToken de pasarela NVIDIA · {}\n\n{}\n\n{}",
+                p.name,
+                cfg.modelo.motor.label(),
+                paths.config.display(),
+                ready(local),
+                ready(gguf),
+                ready(model::gateway_token().is_some()),
+                voice::info(&cfg.voz),
+                gentle::inventory(&cfg)
+            );
+            if mic {
+                report.push_str(&format!(
+                    "\n{}",
+                    voice::check_mic(&cfg.voz, &p)
+                        .await
+                        .unwrap_or_else(|e| e.to_string())
+                ));
+            }
+            if !local && !gguf {
+                report.push_str(
+                    "\nConfigura los pesos y llama-completion en neo.toml o inicia llama-server.",
+                );
+            }
+            report
+        }
         Some(Action::Preguntar {
             texto,
             solo_lectura,

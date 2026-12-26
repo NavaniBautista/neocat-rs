@@ -86,6 +86,7 @@ impl Default for Gateway {
 pub struct Voice {
     pub modelo: PathBuf,
     pub rapido: PathBuf,
+    pub vad: PathBuf,
     pub fuente: String,
     pub backend: String,
     pub canales: u16,
@@ -99,6 +100,7 @@ impl Default for Voice {
         Self {
             modelo: "~/models/whisper/ggml-large-v3-turbo-q5_0.bin".into(),
             rapido: "~/models/whisper/ggml-base-q5_1.bin".into(),
+            vad: "~/models/whisper/ggml-silero-v6.2.0.bin".into(),
             fuente: "default".into(),
             backend: "auto".into(),
             canales: 1,

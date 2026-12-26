@@ -157,7 +157,7 @@ impl Project {
         );
         let _ = fs::remove_file(self.state.join("parar"));
         Ok(Lease {
-            _file: f,
+            file: f,
             dir: self.state.clone(),
         })
     }
@@ -192,7 +192,7 @@ impl Project {
                     return Ok(s);
                 }
                 Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
-                Ok(()) => {}
+                Ok(()) => lock.unlock()?,
             }
         }
         Ok(Status {
@@ -213,12 +213,15 @@ impl Project {
     }
 }
 pub struct Lease {
-    _file: File,
+    file: File,
     dir: PathBuf,
 }
 impl Drop for Lease {
     fn drop(&mut self) {
         let _ = fs::remove_file(self.dir.join("estado.json"));
+        // A concurrently spawned process can inherit this descriptor until exec.
+        // Unlock explicitly instead of waiting for the last descriptor to close.
+        let _ = self.file.unlock();
     }
 }
 #[derive(Default, Debug, Serialize, Deserialize)]

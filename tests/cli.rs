@@ -79,3 +79,44 @@ fn estado_es_json_sin_transcripcion() {
     assert_eq!(status["proyecto"], "uno");
     assert!(status.get("texto").is_none());
 }
+#[cfg(feature = "voz")]
+#[test]
+fn el_silencio_no_genera_texto() {
+    let lab = Lab::new();
+    let path = lab.0.join("silencio.wav");
+    let mut output = hound::WavWriter::create(
+        &path,
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: 16000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .unwrap();
+    for _ in 0..16000 {
+        output.write_sample(0i16).unwrap();
+    }
+    output.finalize().unwrap();
+    let r = lab
+        .cmd("uno")
+        .args(["voz", "transcribir", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!r.status.success() && r.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&r.stderr).contains("silencio"));
+}
+
+#[cfg(feature = "voz")]
+#[test]
+#[ignore = "Necesita pesos de Whisper y NEO_PRUEBA_WAV con el ejemplo es-mx.wav de Azure-Samples"]
+fn reconoce_espanol_de_mexico() {
+    let lab = Lab::new();
+    let path = std::env::var("NEO_PRUEBA_WAV").unwrap();
+    let transcript = lab.ok("uno", &["voz", "transcribir", &path]);
+    let words = transcript.to_lowercase().replace(['¿', '?', '.', ','], "");
+    assert_eq!(
+        words.trim(),
+        "cuál es la distancia entre la tierra y la luna cuál es la montaña más alta de la tierra"
+    );
+}

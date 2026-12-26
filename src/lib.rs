@@ -5,4 +5,5 @@ pub mod gentle;
 pub mod model;
 pub mod process;
 pub mod store;
+pub mod voice;
 pub mod workspace;
