@@ -1,7 +1,10 @@
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use neocat_rs::{
-    config::Paths,
+    agent::{Job, Mode},
+    cli,
+    config::{Motor, Paths},
+    gentle,
     store::{Project, clean},
 };
 use std::path::PathBuf;
@@ -16,12 +19,56 @@ struct Cli {
     /// Carpeta de trabajo de esta sesión.
     #[arg(short = 'C', long, default_value = ".", global = true)]
     dir: PathBuf,
+    /// Elige un motor para esta sesión. Auto usa únicamente modelos locales.
+    #[arg(long, value_enum, global = true)]
+    modelo: Option<Motor>,
+    /// Deja quieto al gato.
+    #[arg(long, global = true)]
+    sin_animacion: bool,
     #[command(subcommand)]
     comando: Option<Action>,
 }
 
 #[derive(Subcommand)]
 enum Action {
+    /// Habla con Neo desde una línea. En una tubería solo se permiten lecturas.
+    #[command(alias = "ask")]
+    Preguntar {
+        texto: String,
+        #[arg(long)]
+        solo_lectura: bool,
+        #[arg(long)]
+        skill: Option<String>,
+    },
+    /// Revisa una pregunta sin historial ni herramientas de escritura.
+    Revisar { texto: String },
+    /// Muestra los cambios rastreados por Git.
+    Cambios,
+    /// Propone revertir el último cambio de Neo.
+    Deshacer,
+    /// Enumera las skills disponibles para el siguiente turno.
+    Skills,
+    /// Muestra las integraciones de Gentleman y MCP.
+    Gentleman {
+        #[arg(long)]
+        doctor: bool,
+    },
+    /// Revisa lo preparado en Git con Guardian Angel.
+    Gga,
+    /// Consulta la memoria externa de este proyecto.
+    Engram {
+        #[arg(long, conflicts_with = "buscar")]
+        guardar: Option<String>,
+        #[arg(long)]
+        buscar: Option<String>,
+    },
+    /// Lista o invoca herramientas permitidas en un servidor MCP.
+    Mcp {
+        servidor: String,
+        accion: Option<String>,
+        #[arg(default_value = "{}")]
+        argumentos: String,
+    },
     /// Muestra dónde se guardará neo.toml. Solo escribe con --aplicar.
     Instalar {
         #[arg(long)]
@@ -50,7 +97,7 @@ enum Action {
     /// Lista las sesiones de este proyecto.
     Sesiones,
 }
-fn run() -> Result<()> {
+async fn run() -> Result<()> {
     let args = Cli::parse();
     let paths = Paths::discover()?;
     if let Some(Action::Instalar { aplicar }) = args.comando {
@@ -58,7 +105,92 @@ fn run() -> Result<()> {
         return Ok(());
     }
     let p = Project::at(&paths, &args.dir)?;
+    let mut cfg = paths.load()?;
+    if let Some(m) = args.modelo {
+        cfg.modelo.motor = m;
+    }
+    cfg.ui.reduced_motion |= args.sin_animacion;
     let result = match args.comando {
+        Some(Action::Preguntar {
+            texto,
+            solo_lectura,
+            skill,
+        }) => {
+            use std::io::IsTerminal;
+            let mode = if solo_lectura
+                || !std::io::stdin().is_terminal()
+                || !std::io::stderr().is_terminal()
+            {
+                Mode::Read
+            } else {
+                Mode::Work
+            };
+            cli::run(
+                Job::Chat {
+                    prompt: texto,
+                    mode,
+                    skill,
+                },
+                &cfg,
+                &p,
+            )
+            .await?
+        }
+        Some(Action::Revisar { texto }) => {
+            cli::run(
+                Job::Chat {
+                    prompt: texto,
+                    mode: Mode::Review,
+                    skill: None,
+                },
+                &cfg,
+                &p,
+            )
+            .await?
+        }
+        Some(Action::Cambios) => cli::run(Job::Diff, &cfg, &p).await?,
+        Some(Action::Deshacer) => cli::run(Job::Undo, &cfg, &p).await?,
+        Some(Action::Skills) => gentle::catalog(&cfg, &p),
+        Some(Action::Gentleman { doctor }) => {
+            if doctor {
+                cli::run(Job::GentleDoctor, &cfg, &p).await?
+            } else {
+                gentle::inventory(&cfg)
+            }
+        }
+        Some(Action::Gga) => cli::run(Job::Gga, &cfg, &p).await?,
+        Some(Action::Engram { guardar, buscar }) => {
+            cli::run(
+                if let Some(note) = guardar {
+                    Job::EngramSave(note)
+                } else {
+                    Job::EngramRead(buscar.unwrap_or_default())
+                },
+                &cfg,
+                &p,
+            )
+            .await?
+        }
+        Some(Action::Mcp {
+            servidor,
+            accion,
+            argumentos,
+        }) => {
+            let tool = if let Some(name) = accion {
+                Some((name, serde_json::from_str(&argumentos)?))
+            } else {
+                None
+            };
+            cli::run(
+                Job::Mcp {
+                    server: servidor,
+                    tool,
+                },
+                &cfg,
+                &p,
+            )
+            .await?
+        }
         Some(Action::Estado { json }) => {
             let s = p.status()?;
             if json {
@@ -98,8 +230,9 @@ fn run() -> Result<()> {
     println!("{}", clean(&result));
     Ok(())
 }
-fn main() {
-    if let Err(e) = run() {
+#[tokio::main(worker_threads = 3)]
+async fn main() {
+    if let Err(e) = run().await {
         eprintln!("Neo · {}", clean(&format!("{e:#}")));
         std::process::exit(1)
     }
