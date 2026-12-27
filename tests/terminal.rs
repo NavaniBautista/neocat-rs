@@ -117,6 +117,15 @@ impl Session {
         self.see("\x1b[?1049l");
         assert!(self.child.wait().unwrap().success());
     }
+    fn journal(&self) -> neocat_rs::store::Journal {
+        let project = fs::read_dir(self.dir.join("config/datos/proyectos"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        serde_json::from_slice(&fs::read(project.join("diario.json")).unwrap()).unwrap()
+    }
 }
 
 #[test]
@@ -207,15 +216,7 @@ sleep 10
     s.send("\x1b[20;2~");
     s.see("Retiré el dictado");
     s.exit();
-    let project = fs::read_dir(s.dir.join("config/datos/proyectos"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let j: neocat_rs::store::Journal =
-        serde_json::from_slice(&fs::read(project.join("diario.json")).unwrap()).unwrap();
-    assert!(j.history.is_empty());
+    assert!(s.journal().history.is_empty());
 }
 
 #[test]
@@ -235,9 +236,51 @@ fn qwen_propone_edita_y_deshace_en_la_terminal_real() {
     let mut s = Session::with(&["--modelo", "gguf", "--sin-animacion"], |dir, _| {
         fs::write(dir.join("proyecto/saludo.txt"), "Buenas noches, Sol.\n").unwrap();
     });
+    cambio_con_qwen(
+        &mut s,
+        "Usa leer para consultar saludo.txt. Después usa editar para cambiar únicamente Sol por Luna en ese archivo. No ejecutes comandos. Al guardar responde solo Listo.",
+    );
+}
+
+#[test]
+#[ignore = "Requiere llama-completion y los pesos de Qwen3.6 para probar el plan automático"]
+fn qwen_planifica_edita_y_conserva_dos_tareas_pendientes() {
+    let mut s = Session::with(&["--modelo", "gguf", "--sin-animacion"], |dir, _| {
+        fs::write(dir.join("proyecto/saludo.txt"), "Buenas noches, Sol.\n").unwrap();
+        fs::create_dir(dir.join("config")).unwrap();
+        fs::write(
+            dir.join("config/neo.toml"),
+            r#"permisos="archivos"
+[modelo]
+pensar=false
+max_tokens=1200
+[gentleman]
+automatico=true
+engram=false
+[web]
+modo="apagado"
+"#,
+        )
+        .unwrap();
+    });
+    let prompt = "Usa leer para consultar saludo.txt. Antes de editar, usa planificar con dos tareas de la forma Tarea | Comprobación para poder retomar el trabajo mañana. Luego usa editar para cambiar solo Sol por Luna en ese archivo. No ejecutes comandos. Al guardar responde solo Listo.";
+    cambio_con_qwen(&mut s, prompt);
+    let j = s.journal();
+    assert!(j.changes.is_empty());
+    let plan = j.feature.unwrap();
+    assert_eq!(plan.goal, prompt);
+    assert_eq!(plan.tasks.len(), 2);
+    assert!(plan.evidence.is_empty() && plan.tasks.iter().all(|t| t.proof.is_none()));
+    let report = j.notebook.report();
+    assert!(
+        report.contains("Guardé saludo.txt") && report.contains("Deshice el cambio en saludo.txt")
+    );
+}
+
+fn cambio_con_qwen(s: &mut Session, prompt: &str) {
     let file = s.dir.join("proyecto/saludo.txt");
     s.see("Hola, soy Neo.");
-    s.send("\x1b[200~Usa leer para consultar saludo.txt. Después usa editar para cambiar únicamente Sol por Luna en ese archivo. No ejecutes comandos. Al guardar responde solo Listo.\x1b[201~\r");
+    s.send(&format!("\x1b[200~{prompt}\x1b[201~\r"));
     s.see_for("¿Guardo este cambio?", 600);
     s.see("Editar saludo.txt");
     s.see("-Buenas noches, Sol.");

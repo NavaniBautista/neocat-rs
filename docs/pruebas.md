@@ -58,7 +58,7 @@ La [prueba de la integración en los dos sistemas](https://github.com/NavaniBaut
 
 ## Pruebas optativas con recursos locales
 
-En Linux hay otras cuatro pruebas optativas. Los modelos deben estar en las rutas predeterminadas de [config.rs](../src/config.rs). El archivo de voz usado es el [ejemplo es-mx.wav de Azure-Samples](https://github.com/Azure-Samples/cognitive-services-speech-sdk/blob/master/samples/java/jre/console/es-mx.wav). La prueba de GGA necesita la copia de su versión fijada descrita en [instalación sin conexión](gentleman.md#instalar-solo-lo-que-necesites). Ninguno de estos materiales forma parte del repositorio.
+En Linux hay otras cinco pruebas optativas. Los modelos deben estar en las rutas predeterminadas de [config.rs](../src/config.rs). El archivo de voz usado es el [ejemplo es-mx.wav de Azure-Samples](https://github.com/Azure-Samples/cognitive-services-speech-sdk/blob/master/samples/java/jre/console/es-mx.wav). La prueba de GGA necesita la copia de su versión fijada descrita en [instalación sin conexión](gentleman.md#instalar-solo-lo-que-necesites). Ninguno de estos materiales forma parte del repositorio.
 
 ```sh
 export NEO_PRUEBA_WAV=/ruta/absoluta/es-mx.wav
@@ -71,6 +71,7 @@ cargo test --locked --release --test cli --test terminal -- --ignored --test-thr
 | `reconoce_espanol_de_mexico` | La transcripción de las dos preguntas de la muestra coincide después de normalizar puntuación y mayúsculas. |
 | `dictado_desde_f9_y_retirada_desde_shift_f9` | En una pseudoterminal se inyecta PCM en lugar del dispositivo físico. Whisper devuelve un borrador editable y Shift+F9 lo retira sin crear un turno. |
 | `qwen_propone_edita_y_deshace_en_la_terminal_real` | El GGUF de Qwen3.6 propone un cambio concreto. La prueba revisa la diferencia antes de autorizar y comprueba el contenido final y el restaurado. Una respuesta distinta del modelo puede hacer que la prueba falle. |
+| `qwen_planifica_edita_y_conserva_dos_tareas_pendientes` | Qwen explora, propone dos tareas y edita un saludo con autorización. Tras deshacer y salir, el diario conserva las dos acciones y las tareas siguen pendientes de evidencia. |
 | `instala_una_copia_local_y_la_conserva` | SHA-256 de GGA, segunda instalación sin sobrescritura y precedencia de la ruta configurada. |
 
 Para repetir solo la prueba del agente local, usa `cargo test --locked --release --test terminal qwen_propone -- --ignored`. La prueba trabaja con un archivo ficticio en una carpeta temporal. El modelo recibe una instrucción para leer y editar ese archivo. El controlador espera ver su nombre y los dos renglones de la propuesta antes de enviar la tecla de confirmación.

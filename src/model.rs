@@ -381,6 +381,9 @@ fn chatml(messages: &[Value], tools: &[Value], think: bool) -> String {
                         ));
                     }
                 }
+                if f["name"] == "planificar" {
+                    text.push_str(r#"Ejemplo tras explorar: {"herramienta":"planificar","argumentos":{"tareas":["Actualizar el texto | Leer el resultado","Revisar el formato | Comparar las líneas"]}}"#);
+                }
                 text.push('\n');
             }
         }
@@ -388,7 +391,9 @@ fn chatml(messages: &[Value], tools: &[Value], think: bool) -> String {
             let f = &action["function"];
             let args: Value = serde_json::from_str(f["arguments"].as_str().unwrap_or("{}"))
                 .unwrap_or(Value::Null);
-            text = json!({"herramienta":f["name"],"argumentos":args}).to_string();
+            // Match the examples. Sorting the keys puts the nested arguments
+            // before the tool name, which Qwen sometimes then nests as well.
+            text = format!(r#"{{"herramienta":{},"argumentos":{args}}}"#, f["name"]);
         }
         if role == "tool" {
             header = "user";
@@ -411,6 +416,14 @@ fn chatml(messages: &[Value], tools: &[Value], think: bool) -> String {
     }
     out
 }
+#[derive(Debug)]
+struct InvalidAction;
+impl std::fmt::Display for InvalidAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Acción JSON incompleta. No ejecuté la propuesta.")
+    }
+}
+
 fn decode_gguf(raw: &str) -> Result<Answer> {
     let s = raw
         .trim()
@@ -427,20 +440,18 @@ fn decode_gguf(raw: &str) -> Result<Answer> {
         .unwrap_or(&text)
         .trim();
     if let Ok(mut call) = serde_json::from_str::<Call>(candidate) {
-        ensure!(
-            call.argumentos.is_object(),
-            "Se requieren argumentos de herramienta en JSON"
-        );
+        ensure!(call.argumentos.is_object(), InvalidAction);
         call.id = "local_0".into();
         return Ok(Answer {
             text: String::new(),
             calls: vec![call],
         });
     }
-    ensure!(
-        !candidate.starts_with("{\"herramienta\":"),
-        "Acción JSON incompleta. No ejecuté la propuesta."
-    );
+    if let Some(body) = candidate.strip_prefix('{').map(str::trim_start) {
+        let is_action = body.starts_with("\"herramienta\"")
+            || (body.starts_with("\"argumentos\"") && body.contains("\"herramienta\""));
+        ensure!(!is_action, InvalidAction);
+    }
     Ok(Answer {
         text,
         calls: vec![],
@@ -454,6 +465,24 @@ impl Drop for PromptFile {
     }
 }
 async fn gguf(cfg: &Config, state: &Path, messages: &[Value], tools: &[Value]) -> Result<Answer> {
+    let input = chatml(messages, tools, cfg.modelo.pensar);
+    let answer = gguf_once(cfg, state, &input).await;
+    if !tools.is_empty() && answer.as_ref().is_err_and(|e| e.is::<InvalidAction>()) {
+        // Discard the malformed response entirely. A fresh proposal still
+        // goes through the normal tool allowlist and one-shot approval.
+        let mut retry = messages.to_vec();
+        if let Some(first) = retry.first_mut().filter(|m| m["role"] == "system") {
+            let prompt = first["content"].as_str().unwrap_or_default();
+            first["content"] = json!(format!(
+                "{prompt}\nTu propuesta anterior tenía JSON incompleto y se descartó. Vuelve a responder. Si necesitas una herramienta, escribe primero «herramienta» y después «argumentos» al mismo nivel. Cierra todas las llaves."
+            ));
+            return gguf_once(cfg, state, &chatml(&retry, tools, cfg.modelo.pensar)).await;
+        }
+    }
+    answer
+}
+
+async fn gguf_once(cfg: &Config, state: &Path, input: &str) -> Result<Answer> {
     let m = &cfg.modelo;
     let model = expand(&m.pesos);
     ensure!(
@@ -462,7 +491,6 @@ async fn gguf(cfg: &Config, state: &Path, messages: &[Value], tools: &[Value]) -
         model.display()
     );
     let mut cmd = command(&m.binario, state)?;
-    let input = chatml(messages, tools, m.pensar);
     let file = PromptFile(state.join(format!(".consulta-{}", unique())));
     create_private(&file.0, input.as_bytes())?;
     cmd.args([
@@ -596,6 +624,21 @@ mod tests {
                 .text,
             "Hola"
         );
+    }
+    #[test]
+    fn las_herramientas_en_chatml_conservan_el_formato_del_ejemplo() {
+        let call = r#"{"herramienta":"leer","argumentos":{"ruta":"a.txt"}}"#;
+        let request = decode_gguf(call).unwrap().message();
+        assert!(chatml(&[request], &[], false).contains(call));
+        for invalid in [
+            r#"{ "argumentos":{"tareas":["A","B"],"herramienta":"planificar"}"#,
+            r#"{ "herramienta": "crear", "argumentos": [] }"#,
+            r#"{"argumentos":{},"herramienta":"editar","extra":true}"#,
+        ] {
+            assert!(decode_gguf(invalid).unwrap_err().is::<InvalidAction>());
+        }
+        let data = r#"{"argumentos":["a","b"]}"#;
+        assert_eq!(decode_gguf(data).unwrap().text, data);
     }
     #[test]
     fn no_ejecuta_stream_cortado() {

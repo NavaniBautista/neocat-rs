@@ -961,6 +961,53 @@ async fn plan_automatico_explora_conserva_la_solicitud_y_no_precertifica() {
 }
 
 #[tokio::test]
+async fn qwen_reintenta_una_vez_sin_completar_ni_autorizar_una_accion_rota() {
+    let mut l = Lab::make();
+    let file = l.p.root.join("nota");
+    fs::write(&file, "Antes").unwrap();
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"
+        for arg; do file=$arg; done
+        echo intento >> "$0.log"
+        if grep -q 'PROPUESTA_ROTA' "$file"; then exit 6; fi
+        if grep -q 'JSON incompleto' "$file"; then
+            echo '{"herramienta":"editar","argumentos":{"ruta":"nota","original":"Antes","nuevo":"Después"}}'
+        else
+            echo '{"argumentos":{"ruta":"PROPUESTA_ROTA","herramienta":"editar"}'
+        fi
+        "#,
+    );
+    let (r, n, j) = l.run(chat(Mode::Work), false).await;
+    assert!(r.is_err() && n == 1 && j.changes.is_empty());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Antes");
+    assert_eq!(
+        fs::read_to_string(l.dir.join("llama.log"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+
+    l.cfg.modelo.binario = l.fixture(
+        "incompleto",
+        r#"echo intento >> "$0.log"
+        echo '{"herramienta":"editar","argumentos":'"#,
+    );
+    let (r, n, _) = l.run(chat(Mode::Work), true).await;
+    assert!(r.unwrap_err().to_string().contains("JSON incompleta"));
+    assert_eq!(n, 0);
+    assert_eq!(
+        fs::read_to_string(l.dir.join("incompleto.log"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+    assert_eq!(fs::read_to_string(file).unwrap(), "Antes");
+}
+
+#[tokio::test]
 async fn un_plan_no_reemplaza_la_exploracion_ni_nace_en_consulta() {
     let mut l = Lab::make();
     l.cfg.gentleman.automatico = true;
