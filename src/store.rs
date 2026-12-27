@@ -107,7 +107,7 @@ pub struct Project {
 }
 impl Project {
     pub fn at(paths: &Paths, dir: &Path) -> Result<Self> {
-        let root = dir
+        let root = crate::access::project_dir(dir)?
             .canonicalize()
             .with_context(|| format!("No encuentro {}", dir.display()))?;
         ensure!(root.is_dir(), "El proyecto debe ser una carpeta");
@@ -272,6 +272,7 @@ pub struct Journal {
     pub changes: Vec<Change>,
     pub auto_voice: Option<bool>,
     pub internet: Option<Internet>,
+    pub permisos: Option<crate::access::Profile>,
     pub thinking: Option<bool>,
     pub starts: u32,
 }
@@ -329,6 +330,9 @@ impl Feature {
 }
 impl Journal {
     pub fn preferences(&self, cfg: &mut Config) {
+        if let Some(profile) = self.permisos {
+            cfg.permisos = profile;
+        }
         if let Some(flag) = self.auto_voice {
             cfg.voz.enviar = flag;
         }

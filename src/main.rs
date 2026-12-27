@@ -72,6 +72,16 @@ enum Action {
     Cambios,
     /// Consulta una dirección HTTPS o busca palabras en la web.
     Web { consulta: String },
+    /// Muestra el acceso del sistema y elige un perfil para esta carpeta.
+    Permisos {
+        #[arg(value_enum)]
+        perfil: Option<neocat_rs::access::Profile>,
+    },
+    /// Propone un comando con sus argumentos. Usa neo ejecutar -- git status.
+    Ejecutar {
+        #[arg(required = true, trailing_var_arg = true)]
+        argv: Vec<String>,
+    },
     /// Ajusta las lecturas de sitios permitidos para esta carpeta.
     Internet {
         #[arg(value_parser=["pregunta","automatico","apagado","cambiar"])]
@@ -202,6 +212,7 @@ async fn run() -> Result<()> {
             Action::Voz { .. }
                 | Action::Doctor { .. }
                 | Action::Internet { .. }
+                | Action::Permisos { .. }
                 | Action::Pensar { .. }
         )
     ) {
@@ -264,6 +275,7 @@ async fn run() -> Result<()> {
                 cfg.web.modo.label(),
                 ready(executable(&cfg.web.bin_curl).is_some())
             ));
+            report.push_str(&format!("\n\n{}", neocat_rs::access::report(&cfg, &p)));
             if !local && !gguf {
                 report.push_str(
                     "\nConfigura los pesos y llama-completion en neo.toml o inicia llama-server.",
@@ -317,6 +329,17 @@ async fn run() -> Result<()> {
         }
         Some(Action::Cambios) => cli::run(Job::Diff, &cfg, &p).await?,
         Some(Action::Web { consulta }) => cli::run(Job::Web(consulta), &cfg, &p).await?,
+        Some(Action::Permisos { perfil }) => {
+            if let Some(profile) = perfil {
+                let _lease = p.lock()?;
+                let mut j = p.journal()?;
+                j.permisos = Some(profile);
+                j.preferences(&mut cfg);
+                p.persist(&j)?;
+            }
+            neocat_rs::access::report(&cfg, &p)
+        }
+        Some(Action::Ejecutar { argv }) => cli::run(Job::Command(argv), &cfg, &p).await?,
         Some(Action::Internet { modo }) => {
             if let Some(modo) = modo {
                 let _lease = p.lock()?;

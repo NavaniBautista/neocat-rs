@@ -242,3 +242,45 @@ fn tmux_transmite_ruta_y_preferencias_sin_construir_una_linea_shell() {
     assert!(args.contains("--modelo\ngguf\n--sin-animacion\n;\n"));
     assert!(args.contains("bind-key\ng\nsend-keys\nC-g"));
 }
+
+#[test]
+fn permisos_por_carpeta_y_sin_ejecucion_por_tuberia() {
+    let lab = Lab::new();
+    let before = lab.ok("uno", &["permisos"]);
+    assert!(before.contains("confirmar") && before.contains("Ctrl+Y"));
+    assert!(
+        lab.ok("uno", &["permisos", "lectura"])
+            .contains("Perfil · lectura")
+    );
+    assert!(lab.ok("uno", &["permisos"]).contains("Perfil · lectura"));
+    assert!(lab.ok("dos", &["permisos"]).contains("Perfil · confirmar"));
+    for profile in ["lectura", "archivos", "confirmar"] {
+        lab.ok("uno", &["permisos", profile]);
+        let out = lab
+            .cmd("uno")
+            .args(["ejecutar", "--", "git", "--version"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            error.contains(if profile == "confirmar" {
+                "autorización"
+            } else {
+                "permisos"
+            }),
+            "{error}"
+        );
+    }
+    let output = lab.cmd("uno").args(["permisos", "admin"]).output().unwrap();
+    assert!(!output.status.success());
+}
+
+#[test]
+fn permisos_explica_el_acceso_sin_crear_archivos() {
+    let lab = Lab::new();
+    let report = lab.ok("uno", &["permisos"]);
+    assert!(report.contains("Carpeta · ") && report.contains("Web · "));
+    assert!(!lab.0.join("home/datos").exists());
+    assert!(fs::read_dir(lab.0.join("uno")).unwrap().next().is_none());
+}

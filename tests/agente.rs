@@ -513,3 +513,40 @@ async fn revision_con_pruebas_separa_salida_real_de_la_interpretacion() {
         "{report}"
     );
 }
+
+#[tokio::test]
+async fn los_perfiles_limitan_herramientas_y_ordenes_explicitas() {
+    use neocat_rs::access::Profile;
+    let mut l = Lab::make();
+    l.cfg.permisos = Profile::Lectura;
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"echo '{"herramienta":"crear","argumentos":{"ruta":"no","contenido":"prohibido"}}'"#,
+    );
+    let (r, n, _) = l.run(chat(Mode::Work), true).await;
+    assert!(r.is_err() && n == 0 && !l.p.root.join("no").exists());
+    for job in [Job::Undo, Job::EngramSave("no".into()), Job::ExportOdd] {
+        let (r, n, _) = l.run(job, true).await;
+        assert!(r.unwrap_err().to_string().contains("solo lectura") && n == 0);
+    }
+    l.cfg.permisos = Profile::Archivos;
+    for job in [
+        Job::Command(vec!["touch".into(), "no".into()]),
+        Job::Gga,
+        Job::GentleDoctor,
+        Job::ReviewGit { test: true },
+        Job::Mcp {
+            server: "x".into(),
+            tool: None,
+        },
+    ] {
+        let (r, n, _) = l.run(job, true).await;
+        assert!(r.unwrap_err().to_string().contains("bloquea los comandos") && n == 0);
+    }
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"echo '{"herramienta":"ejecutar","argumentos":{"argv":["touch","no"]}}'"#,
+    );
+    let (r, n, _) = l.run(chat(Mode::Work), true).await;
+    assert!(r.is_err() && n == 0 && !l.p.root.join("no").exists());
+}

@@ -19,7 +19,7 @@ use tokio::{
 pub fn command(program: &Path, cwd: &Path) -> Result<Command> {
     let path = executable(program)
         .with_context(|| format!("No encuentro {}. Revisa neo doctor.", program.display()))?;
-    let mut cmd = Command::new(path);
+    let mut cmd = Command::new(&path);
     cmd.current_dir(cwd)
         .env_clear()
         .env("NO_COLOR", "1")
@@ -49,6 +49,15 @@ pub fn command(program: &Path, cwd: &Path) -> Result<Command> {
         if let Some(v) = env::var_os(name) {
             cmd.env(name, v);
         }
+    }
+    #[cfg(target_os = "linux")]
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        && crate::access::in_wsl()
+        && let Some(interop) = env::var_os("WSL_INTEROP")
+    {
+        cmd.env("WSL_INTEROP", interop);
     }
     Ok(cmd)
 }
@@ -169,11 +178,15 @@ pub fn show_argv(args: &[String]) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-pub async fn run(args: &[String], cwd: &Path) -> Result<Capture> {
+pub fn prepare(args: &[String], cwd: &Path) -> Result<Command> {
     check_argv(args)?;
     let mut c = command(Path::new(&args[0]), cwd)?;
     c.args(&args[1..]);
-    capture(c, 120, 16000).await
+    Ok(c)
+}
+
+pub async fn run(args: &[String], cwd: &Path) -> Result<Capture> {
+    capture(prepare(args, cwd)?, 120, 16000).await
 }
 #[cfg(test)]
 mod tests {

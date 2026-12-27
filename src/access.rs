@@ -1,0 +1,176 @@
+//! Capabilities selected by the user, separate from the operating system's rights.
+use crate::{config::Config, store::Project};
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Profile {
+    Lectura,
+    Archivos,
+    #[default]
+    Confirmar,
+}
+
+impl Profile {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Lectura => "lectura",
+            Self::Archivos => "archivos",
+            Self::Confirmar => "confirmar",
+        }
+    }
+
+    pub fn edits(self) -> bool {
+        self != Self::Lectura
+    }
+
+    pub fn commands(self) -> bool {
+        self == Self::Confirmar
+    }
+
+    pub fn require_edit(self) -> Result<()> {
+        ensure!(
+            self.edits(),
+            "Esta carpeta está en solo lectura. Consulta /permisos."
+        );
+        Ok(())
+    }
+
+    pub fn require_command(self) -> Result<()> {
+        ensure!(
+            self.commands(),
+            "El perfil de esta carpeta bloquea los comandos. Consulta /permisos."
+        );
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn in_wsl() -> bool {
+    std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .is_ok_and(|s| s.to_ascii_lowercase().contains("microsoft"))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn in_wsl() -> bool {
+    false
+}
+
+pub fn platform() -> &'static str {
+    if cfg!(windows) {
+        "Windows"
+    } else if in_wsl() {
+        "Linux en WSL · las unidades de Windows conservan sus permisos"
+    } else {
+        "Linux"
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn windows_drive(path: &str) -> Result<bool> {
+    let b = path.as_bytes();
+    if b.len() < 2 || !b[0].is_ascii_alphabetic() || b[1] != b':' {
+        ensure!(
+            !path.starts_with(r"\\"),
+            "Usa una unidad local o una ruta de Linux."
+        );
+        return Ok(false);
+    }
+    ensure!(
+        matches!(b.get(2), Some(b'/' | b'\\'))
+            && !path.contains(char::is_control)
+            && !path[2..].contains(':')
+            && !path[2..].split(['/', '\\']).any(|s| s == "..")
+            && path[2..]
+                .split(['/', '\\'])
+                .any(|s| !s.is_empty() && s != "."),
+        r"Elige una carpeta local, por ejemplo C:\Proyectos\app."
+    );
+    Ok(true)
+}
+
+/// Only the user's -C argument may select a root. Tool paths stay relative.
+pub fn project_dir(dir: &Path) -> Result<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(value) = dir.to_str()
+        && windows_drive(value)?
+    {
+        use anyhow::Context;
+        ensure!(
+            in_wsl(),
+            "Las rutas de Windows requieren WSL. Usa una carpeta de Linux."
+        );
+        let output = std::process::Command::new("/usr/bin/wslpath")
+            .args(["-u", value])
+            .output()
+            .context("No pude ejecutar wslpath para abrir esta carpeta")?;
+        let path =
+            PathBuf::from(std::str::from_utf8(&output.stdout)?.trim_end_matches(['\r', '\n']));
+        ensure!(
+            output.status.success() && path.is_absolute(),
+            "WSL no pudo traducir esta ruta."
+        );
+        return Ok(path);
+    }
+    Ok(dir.to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn rights(path: &Path) -> String {
+    use rustix::fs::{Access, access};
+    let allowed = |flag| {
+        if access(path, flag | Access::EXEC_OK).is_ok() {
+            "sí"
+        } else {
+            "no"
+        }
+    };
+    format!(
+        "Acceso a la carpeta · leer {} · escribir {}",
+        allowed(Access::READ_OK),
+        allowed(Access::WRITE_OK)
+    )
+}
+
+#[cfg(windows)]
+fn rights(path: &Path) -> String {
+    let read = if path.read_dir().is_ok() { "sí" } else { "no" };
+    format!("Acceso a la carpeta · leer {read} · Windows comprueba cada escritura")
+}
+
+pub fn report(c: &Config, p: &Project) -> String {
+    format!(
+        "Sistema · {}\nCarpeta · {}\n{}\nPerfil · {}\nWeb · {}\n\n/permisos lectura    Consultar el proyecto.\n/permisos archivos   También crear, editar y deshacer.\n/permisos confirmar  También proponer comandos, GGA y MCP.\n\nCtrl+Y autoriza una sola propuesta. Esc la rechaza. Los comandos pueden acceder a archivos fuera de la carpeta y a la red con tu cuenta.\n\n/internet controla la web. Los perfiles conservan el historial y las integraciones de lectura que hayas configurado.",
+        platform(),
+        p.root.display(),
+        rights(&p.root),
+        c.permisos.label(),
+        c.web.modo.label()
+    )
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn solo_convierte_carpetas_locales_de_windows() {
+        for path in [r"C:\Proyectos\Mi app", "d:/prueba", r"E:\Árbol\uno"] {
+            assert!(windows_drive(path).unwrap());
+        }
+        for path in [
+            r"C:\",
+            "C:relativo",
+            r"\\servidor\docs",
+            r"C:\proyecto\..\otro",
+            r"C:\carpeta:datos",
+        ] {
+            assert!(windows_drive(path).is_err(), "{path}");
+        }
+        for path in ["/home/mi proyecto", "proyecto", "."] {
+            assert_eq!(project_dir(Path::new(path)).unwrap(), Path::new(path));
+        }
+    }
+}

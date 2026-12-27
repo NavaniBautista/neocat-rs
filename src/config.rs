@@ -32,6 +32,7 @@ impl Motor {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub permisos: crate::access::Profile,
     pub modelo: Model,
     pub nvidia: Gateway,
     pub voz: Voice,

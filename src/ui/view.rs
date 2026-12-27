@@ -562,7 +562,7 @@ fn footer(f: &mut Frame, a: &App, top: usize) -> usize {
         f.position_cursor(x + 3 + cx, row + cy - start);
     }
     let ybottom = h - if h >= 30 { 2 } else { 1 };
-    let mode = if a.mode == Mode::Read {
+    let mode = if a.mode == Mode::Read || !a.cfg.permisos.edits() {
         "Lectura"
     } else {
         "Editar"
@@ -599,7 +599,11 @@ fn footer(f: &mut Frame, a: &App, top: usize) -> usize {
             x,
             ybottom,
             &format!("^R {mode}"),
-            if a.mode == Mode::Read { MINT } else { PEACH },
+            if a.mode == Mode::Read || !a.cfg.permisos.edits() {
+                MINT
+            } else {
+                PEACH
+            },
             Hit::Read,
         );
         f.button(

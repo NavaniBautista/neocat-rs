@@ -202,6 +202,17 @@ impl Running {
 }
 
 async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -> Result<String> {
+    match &job {
+        Job::Command(_)
+        | Job::GentleDoctor
+        | Job::Gga
+        | Job::Mcp { .. }
+        | Job::ReviewGit { test: true } => c.permisos.require_command()?,
+        Job::Undo | Job::ExportOdd | Job::MirrorOdd | Job::EngramSave(_) => {
+            c.permisos.require_edit()?
+        }
+        _ => {}
+    }
     match job {
         Job::Chat {
             prompt,
@@ -507,16 +518,17 @@ async fn execute(
     sink: &Sink,
     remote: bool,
 ) -> Result<process::Capture> {
-    process::check_argv(args)?;
+    let command = process::prepare(args, &p.root)?;
+    let program = command.as_std().get_program().to_string_lossy();
     let line = process::show_argv(args);
     let note = if remote {
         "\nTe pediré permiso antes de compartir la salida con NVIDIA."
     } else {
         ""
     };
-    sink.confirm("¿Ejecuto este comando una vez?", &format!("$ {line}\n\nCarpeta · {}\nSe ejecutará con tus permisos de usuario, con acceso a tus archivos y a la red. Límite de 120 s.{note}",p.root.display())).await?;
+    sink.confirm("¿Ejecuto este comando una vez?", &format!("$ {line}\n\nPrograma · {program}\nCarpeta · {}\nSe ejecutará con tus permisos de usuario, con acceso a tus archivos y a la red. Límite de 120 s.{note}",p.root.display())).await?;
     sink.state(Mood::Test, "Ejecutando el comando autorizado")?;
-    let result = process::run(args, &p.root).await?;
+    let result = process::capture(command, 120, 16000).await?;
     let report = result.summary();
     let activity = format!("$ {line} · salida {}", result.status.code().unwrap_or(-1));
     sink.send(Event::Activity(activity.clone()))?;
@@ -582,7 +594,7 @@ fn catalog(c: &Config, mode: Mode) -> Vec<Value> {
             &["texto"],
         ),
     ];
-    if mode == Mode::Work {
+    if mode == Mode::Work && c.permisos.edits() {
         tools.extend([
             tool(
                 "crear",
@@ -596,13 +608,15 @@ fn catalog(c: &Config, mode: Mode) -> Vec<Value> {
                 json!({"ruta":txt,"original":txt,"nuevo":txt}),
                 &["ruta", "original", "nuevo"],
             ),
-            tool(
+        ]);
+        if c.permisos.commands() {
+            tools.push(tool(
                 "ejecutar",
                 "Propón un programa y sus argumentos, sin shell. Por ejemplo [\"cargo\",\"test\"].",
                 json!({"argv":{"type":"array","items":txt}}),
                 &["argv"],
-            ),
-        ]);
+            ));
+        }
         if !c.modelo.motor.remote() && c.web.modo != Internet::Apagado && !c.web.dominios.is_empty()
         {
             tools.push(tool(
@@ -611,7 +625,7 @@ fn catalog(c: &Config, mode: Mode) -> Vec<Value> {
                 json!({"consulta":txt}), &["consulta"],
             ));
         }
-        if !c.mcp.is_empty() && !c.modelo.motor.remote() {
+        if c.permisos.commands() && !c.mcp.is_empty() && !c.modelo.motor.remote() {
             let registered = c
                 .mcp
                 .iter()
@@ -655,7 +669,14 @@ fn messages(
     }
     let remote = c.modelo.motor.remote();
     if !remote {
-        intro.push_str(&format!("\nProyecto: {}", p.name));
+        intro.push_str(&format!(
+            "\nProyecto: {}. Sistema: {}.",
+            p.name,
+            crate::access::platform()
+        ));
+        if !c.permisos.commands() {
+            intro.push_str(" En esta carpeta no puedes ejecutar comandos.");
+        }
         if let Ok(s) = workspace.read("AGENTS.md") {
             intro.push_str(&format!("\nConvenciones del proyecto:\n{}", cut(&s, 6000)));
         }
@@ -705,6 +726,11 @@ async fn chat(
     skill: Option<&str>,
     sink: &Sink,
 ) -> Result<String> {
+    let mode = if mode == Mode::Work && !c.permisos.edits() {
+        Mode::Read
+    } else {
+        mode
+    };
     let w = Workspace::new(&p.root)?;
     let mut conversation = messages(c, p, j, prompt, mode, skill, &w)?;
     if c.modelo.motor.remote() {

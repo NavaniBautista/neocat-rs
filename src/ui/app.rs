@@ -42,6 +42,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("skill", "Elegir una skill para el siguiente turno"),
     ("modelos", "Seleccionar modelo"),
     ("pensar", "Cambiar entre rápido y profundo"),
+    ("permisos", "Ver o cambiar el acceso en esta carpeta"),
     ("internet", "Controlar las consultas web"),
     ("web", "Consultar una URL o buscar en la web"),
     ("voz", "Ver o cambiar el modo de dictado"),
@@ -50,7 +51,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("ayuda", "Abrir la guía de teclado"),
     ("salir", "Cerrar la terminal de Neo"),
 ];
-pub const HELP: &str = "Escribe una tarea y pulsa Enter. Con / puedes buscar un comando.\n\nTECLADO\nF2        Elegir modelo\nF4        Cambios de Git\nF9        Empezar o terminar el dictado\nShift+F9  Cancelarlo o quitarlo si sigue intacto\nAlt+Enter Insertar una línea. También Ctrl+J\n↑ ↓       Recuperar una petición anterior\nRePág     Leer mensajes más antiguos\nAvPág     Volver a los mensajes recientes\nCtrl+R    Alternar entre editar y solo lectura\nCtrl+T    Cambiar el razonamiento del modelo\nCtrl+G    Mostrar u ocultar a Neo\nCtrl+P    Acariciar a Neo\nCtrl+Y    Autorizar la propuesta visible una sola vez\nN / Esc   Rechazar la propuesta\nEsc       Detener el turno o cerrar esta vista\nCtrl+C    Detener, limpiar el borrador o salir\nCtrl+D    Salir cuando el editor esté vacío\n\nUN OBJETIVO LARGO\n/plan Agregar exportación a CSV\n/paso Ya elegimos el formato de fechas\n/probar\n/evidencia Revisé una exportación en español\n/cerrar\n\nEl dictado se revisa antes de enviar. Puedes cambiarlo con /voz mandar. Ningún texto dictado concede permisos.\nSi tienes activa la captura de ratón, mantén Shift para seleccionar texto en terminales compatibles.";
+pub const HELP: &str = "Escribe una tarea y pulsa Enter. Con / puedes buscar un comando.\n\nTECLADO\nF2        Elegir modelo\nF4        Cambios de Git\nF9        Empezar o terminar el dictado\nShift+F9  Cancelarlo o quitarlo si sigue intacto\nAlt+Enter Insertar una línea. También Ctrl+J\n↑ ↓       Recuperar una petición anterior\nRePág     Leer mensajes más antiguos\nAvPág     Volver a los mensajes recientes\nCtrl+R    Alternar entre editar y solo lectura\nCtrl+T    Cambiar el razonamiento del modelo\nCtrl+G    Mostrar u ocultar a Neo\nCtrl+P    Acariciar a Neo\nCtrl+Y    Autorizar la propuesta visible una sola vez\nN / Esc   Rechazar la propuesta\nEsc       Detener el turno o cerrar esta vista\nCtrl+C    Detener, limpiar el borrador o salir\nCtrl+D    Salir cuando el editor esté vacío\n\nACCESO A LA CARPETA\n/permisos             Consultar mi acceso\n/permisos lectura     Solo leer archivos\n/permisos archivos    Proponer cambios\n/permisos confirmar   Proponer cambios y comandos\n\nUN OBJETIVO LARGO\n/plan Agregar exportación a CSV\n/paso Ya elegimos el formato de fechas\n/probar\n/evidencia Revisé una exportación en español\n/cerrar\n\nEl dictado se revisa antes de enviar. Puedes cambiarlo con /voz mandar. Ningún texto dictado concede permisos.\nSi tienes activa la captura de ratón, mantén Shift para seleccionar texto en terminales compatibles.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -537,6 +538,21 @@ impl App {
                     },
                 );
             }
+            "permisos" => {
+                if !arg.is_empty() {
+                    use clap::ValueEnum;
+                    let profile = crate::access::Profile::from_str(arg, false).map_err(|_| {
+                        anyhow::anyhow!("Usa /permisos lectura, archivos o confirmar.")
+                    })?;
+                    self.journal.permisos = Some(profile);
+                    self.persist()?;
+                    self.cfg.permisos = profile;
+                }
+                self.panel(
+                    "Permisos de Neo",
+                    crate::access::report(&self.cfg, &self.project),
+                );
+            }
             "internet" => {
                 if !arg.is_empty() {
                     self.cfg.web.modo = self.cfg.web.modo.select(arg)?;
@@ -939,6 +955,7 @@ impl App {
             Hit::Motion => self.cfg.ui.reduced_motion = !self.cfg.ui.reduced_motion,
             Hit::Think if !self.demo => self.command("pensar")?,
             Hit::Web if !self.demo => self.command("internet")?,
+            Hit::Read if !self.cfg.permisos.edits() && !self.demo => self.command("permisos")?,
             Hit::Read => {
                 self.mode = if self.mode == Mode::Read {
                     Mode::Work

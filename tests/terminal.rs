@@ -278,3 +278,15 @@ fn nvidia_muestra_la_consulta_antes_de_abrir_el_archivo_o_la_red() {
     s.see("No ejecuté esa propuesta.");
     s.exit();
 }
+
+#[test]
+fn un_comando_muestra_el_programa_y_conserva_los_argumentos() {
+    let mut s = Session::new(&["ejecutar", "--", "printf", "%s", "$HOME; echo hola"]);
+    s.see("Ctrl+Y autoriza");
+    s.see("Programa · /");
+    s.see("Carpeta · /");
+    s.send("\x19");
+    s.see("Salida · 0");
+    s.see("$HOME; echo hola");
+    assert!(s.child.wait().unwrap().success());
+}
