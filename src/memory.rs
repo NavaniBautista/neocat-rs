@@ -67,10 +67,24 @@ impl Notebook {
     }
 
     fn render(&self, shared_only: bool) -> String {
+        let now = seconds();
         self.entries
             .iter()
             .filter(|entry| !shared_only || entry.share)
-            .map(|entry| format!("{} · {}", entry.time, entry.action.describe()))
+            .map(|entry| {
+                let time = if shared_only {
+                    format!("Unix {}", entry.time)
+                } else {
+                    match now.saturating_sub(entry.time) {
+                        0..60 => "Ahora".to_string(),
+                        s @ 60..3600 => format!("Hace {} min", s / 60),
+                        s @ 3600..86400 => format!("Hace {} h", s / 3600),
+                        86400..172800 => "Hace 1 día".to_string(),
+                        s => format!("Hace {} días", s / 86400),
+                    }
+                };
+                format!("{time} · {}", entry.action.describe())
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }

@@ -52,3 +52,20 @@ jobs:
       - name: Verificar HTTPS y Engram con datos de prueba
         if: github.event_name == 'push'
         run: cargo +stable test --locked --test servicios -- --ignored --test-threads=1
+      - name: Comprobar si DuckDuckGo acepta búsquedas del servidor de pruebas
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $env:NEO_HOME = Join-Path $env:RUNNER_TEMP 'neo-busqueda'
+          $neo = if ($IsWindows) { 'target/release/neo.exe' } else { './target/release/neo' }
+          & $neo internet automatico | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Falló la selección de internet' }
+          $result = & $neo web Rust Programming Language 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -and $result.Contains('DuckDuckGo no acept')) {
+            Write-Host '::warning::DuckDuckGo pidió verificación. La búsqueda general no pudo completarse desde esta red.'
+            exit 0
+          }
+          if ($LASTEXITCODE -ne 0 -or -not $result.Contains('https://') -or -not $result.Contains('rust-lang.org')) {
+            throw "La búsqueda no produjo enlaces al proyecto Rust. $($result.Substring(0,[Math]::Min(250,$result.Length)))"
+          }
+          Write-Host 'DuckDuckGo devolvió resultados del proyecto Rust.'

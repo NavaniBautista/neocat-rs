@@ -125,6 +125,23 @@ pub async fn engram(cfg: &Config, p: &Project, action: Memory<'_>) -> Result<Str
         "Activa gentleman.engram en neo.toml para conectar la memoria externa"
     );
     let mut cmd = process::command(&cfg.gentleman.bin_engram, &p.root)?;
+    if let Some(dir) = cfg
+        .gentleman
+        .datos_engram
+        .as_deref()
+        .map(expand)
+        .or_else(|| {
+            std::env::var_os("ENGRAM_DATA_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
+    {
+        ensure!(
+            dir.is_absolute(),
+            "Indica una ruta absoluta en gentleman.datos_engram o ENGRAM_DATA_DIR."
+        );
+        cmd.env("ENGRAM_DATA_DIR", dir);
+    }
     let args = match action {
         Memory::Activity(text) => vec![
             "save".into(),

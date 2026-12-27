@@ -248,6 +248,7 @@ pub struct Display {
 pub struct Gentleman {
     pub automatico: bool,
     pub engram: bool,
+    pub datos_engram: Option<PathBuf>,
     pub skills: Vec<PathBuf>,
     pub bin_engram: PathBuf,
     pub bin_gga: PathBuf,
@@ -258,6 +259,7 @@ impl Default for Gentleman {
         Self {
             automatico: false,
             engram: false,
+            datos_engram: None,
             skills: vec!["~/.agents/skills".into(), "~/.config/neo/skills".into()],
             bin_engram: "engram".into(),
             bin_gga: "gga".into(),
