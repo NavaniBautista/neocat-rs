@@ -16,15 +16,28 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    env:
+      GGML_NATIVE: 'OFF'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Preparar Rust
         run: rustup update stable --no-self-update
+      - name: Usar los tipos de C de la plataforma para Whisper
+        shell: pwsh
+        run: |
+          if ($IsWindows) {
+            $llvm = Split-Path (Get-Command clang.exe -ErrorAction Stop).Source
+            if (-not (Test-Path "$llvm\libclang.dll")) { throw 'Falta libclang.dll de LLVM' }
+            "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
+          } else {
+            'WHISPER_DONT_GENERATE_BINDINGS=1' >> $env:GITHUB_ENV
+          }
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --no-default-features --all-targets -- -D warnings
       - run: cargo +stable test --locked --no-default-features --all-targets
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked --all-targets
       - run: cargo +stable build --locked --release
       - name: Guardar binario
@@ -35,7 +48,7 @@ jobs:
             target/release/neo
             target/release/neo.exe
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
       - name: Verificar HTTPS y Engram con datos de prueba
         if: github.event_name == 'push'
         run: cargo +stable test --locked --test servicios -- --ignored --test-threads=1

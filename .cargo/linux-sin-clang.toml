@@ -1,0 +1,4 @@
+[env]
+# Solo para Linux sin libclang. Windows necesita generar las suyas con LLVM.
+# cargo --config .cargo/linux-sin-clang.toml build --locked --release
+WHISPER_DONT_GENERATE_BINDINGS = "1"
