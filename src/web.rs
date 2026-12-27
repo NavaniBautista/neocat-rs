@@ -17,6 +17,25 @@ pub struct Request(Url);
 pub enum Response {
     Page(String),
     Redirect(Request),
+    GitHubLimit(Option<u64>),
+}
+
+fn github_wait(remaining: &str, after: &str, reset: &str, now: u64) -> Option<u64> {
+    let delay = if after.is_empty() {
+        None
+    } else {
+        Some(after.parse::<u64>().ok()?.max(1))
+    };
+    if remaining == "0" {
+        let until = reset
+            .parse::<u64>()
+            .ok()?
+            .saturating_sub(now)
+            .saturating_add(1);
+        Some(until.max(delay.unwrap_or_default()))
+    } else {
+        delay
+    }
 }
 
 /// Only explicit phrases at the start of a single, short message initiate
@@ -193,6 +212,12 @@ impl Request {
     }
     pub async fn fetch(&self, cfg: &Web, cwd: &Path) -> Result<Response> {
         let mut cmd = process::command(&cfg.bin_curl, cwd)?;
+        let github = self.host() == "api.github.com";
+        let metadata = if github {
+            "\n%{http_code}\n%{content_type}\t%{redirect_url}\t%header{x-ratelimit-remaining}\t%header{retry-after}\t%header{x-ratelimit-reset}"
+        } else {
+            "\n%{http_code}\n%{content_type}\t%{redirect_url}"
+        };
         cmd.args([
             "--disable",
             "--silent",
@@ -211,7 +236,7 @@ impl Request {
             "--max-filesize",
             "1048576",
             "--write-out",
-            "\n%{http_code}\n%{content_type}\t%{redirect_url}",
+            metadata,
             "--",
             self.address(),
         ]);
@@ -234,7 +259,27 @@ impl Request {
         let (body, code) = data
             .rsplit_once('\n')
             .context("Falta el código de respuesta HTTP")?;
-        let (kind, location) = kind.split_once('\t').unwrap_or((kind, ""));
+        let mut metadata = kind.split('\t');
+        let kind = metadata.next().unwrap_or_default();
+        let location = metadata.next().unwrap_or_default();
+        if github && matches!(code, "403" | "429") {
+            let remaining = metadata.next().unwrap_or_default();
+            let after = metadata.next().unwrap_or_default();
+            let reset = metadata.next().unwrap_or_default();
+            if code == "429"
+                || remaining == "0"
+                || !after.is_empty()
+                || body.to_ascii_lowercase().contains("rate limit")
+            {
+                return Ok(Response::GitHubLimit(github_wait(
+                    remaining,
+                    after,
+                    reset,
+                    crate::store::seconds(),
+                )));
+            }
+            anyhow::bail!("GitHub denegó el acceso (HTTP 403). Revisa que el recurso sea público.");
+        }
         if matches!(code, "301" | "302" | "303" | "307" | "308") && !location.is_empty() {
             ensure!(
                 location.starts_with("https://"),
@@ -408,6 +453,15 @@ fn result_link(tag: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn respeta_la_espera_indicada_por_github() {
+        assert_eq!(github_wait("0", "", "130", 100), Some(31));
+        assert_eq!(github_wait("0", "45", "130", 100), Some(45));
+        assert_eq!(github_wait("0", "12", "130", 100), Some(31));
+        assert_eq!(github_wait("1", "7", "", 100), Some(7));
+        assert_eq!(github_wait("0", "", "invalid", 100), None);
+        assert_eq!(github_wait("", "", "", 100), None);
+    }
     #[test]
     fn dominios_exactos_sin_puertos_ni_credenciales() {
         let mut cfg = Web::default();

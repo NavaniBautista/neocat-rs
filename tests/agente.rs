@@ -679,6 +679,48 @@ async fn busqueda_directa_en_github_y_desafio_web_sin_reenvio() {
 }
 
 #[tokio::test]
+async fn la_web_reintenta_solo_un_limite_breve_y_autorizado_de_github() {
+    use neocat_rs::config::Internet;
+    let mut l = Lab::make();
+    let github = || Job::Web("github: engram".into());
+    l.cfg.web.bin_curl = l.fixture("curl", r#"
+        echo intento >> intentos
+        if [ -e denegado ]; then
+            printf '{"message":"Forbidden"}\n403\napplication/json\t\t5\t\t'
+        elif [ -e espera ]; then
+            printf '{"message":"Rate limit"}\n429\napplication/json\t\t5\t600\t'
+        elif [ -e segundo ]; then
+            printf '{"items":[{"html_url":"https://github.com/ejemplo/engram"}]}\n200\napplication/json\t\t1\t\t'
+        else
+            touch segundo
+            printf '{"message":"Rate limit"}\n403\napplication/json\t\t3\t1\t'
+        fi
+    "#);
+    let attempts = || {
+        fs::read_to_string(l.p.root.join("intentos"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let (r, n, _) = l.run(github(), true).await;
+    assert!(r.unwrap_err().to_string().contains("limitó"));
+    assert_eq!((attempts(), n), (1, 1));
+    fs::remove_file(l.p.root.join("segundo")).unwrap();
+    l.cfg.web.modo = Internet::Automatico;
+    let (r, n, _) = l.run(github(), false).await;
+    assert!(r.unwrap().contains("github.com/ejemplo/engram"));
+    assert_eq!((attempts(), n), (3, 0));
+    fs::write(l.p.root.join("espera"), "").unwrap();
+    let (r, n, _) = l.run(github(), false).await;
+    assert!(r.unwrap_err().to_string().contains("600 s"));
+    assert_eq!((attempts(), n), (4, 0));
+    fs::write(l.p.root.join("denegado"), "").unwrap();
+    let (r, n, _) = l.run(github(), false).await;
+    assert!(r.unwrap_err().to_string().contains("denegó"));
+    assert_eq!((attempts(), n), (5, 0));
+}
+
+#[tokio::test]
 async fn web_revalida_redirecciones_y_pide_cada_permiso() {
     let mut l = Lab::make();
     l.cfg.web.bin_curl = l.fixture(

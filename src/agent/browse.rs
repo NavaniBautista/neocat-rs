@@ -7,6 +7,8 @@ use anyhow::{Result, ensure};
 pub(super) struct Browser<'a> {
     pub prompt: Option<&'a str>,
     pages: Vec<(String, String, String)>,
+    github_retried: bool,
+    github_limited: bool,
 }
 
 impl<'a> Browser<'a> {
@@ -37,6 +39,10 @@ impl<'a> Browser<'a> {
         let generated = self
             .prompt
             .is_some_and(|prompt| !supplied_by_user(input, prompt));
+        ensure!(
+            !self.github_limited || req.host() != "api.github.com",
+            "GitHub limitó las consultas de este turno."
+        );
         loop {
             ensure!(
                 visited.len() < 4 && !visited.iter().any(|url| url == req.address()),
@@ -56,7 +62,29 @@ impl<'a> Browser<'a> {
                 ).await?;
             }
             sink.state(Mood::Read, format!("Consultando {}", req.host()))?;
-            match req.fetch(&c.web, &p.root).await? {
+            let mut response = req.fetch(&c.web, &p.root).await?;
+            if let Response::GitHubLimit(Some(delay)) = response
+                && delay <= 65
+                && !self.github_retried
+                && c.web.modo == Internet::Automatico
+                && !generated
+            {
+                self.github_retried = true;
+                sink.send(Event::Activity(format!(
+                    "GitHub limitó la consulta. La repetiré una vez en {delay} s."
+                )))?;
+                sink.state(Mood::Read, "Esperando a GitHub · Esc cancela")?;
+                tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                sink.state(Mood::Read, "Consultando GitHub")?;
+                response = req.fetch(&c.web, &p.root).await?;
+            }
+            match response {
+                Response::GitHubLimit(delay) => {
+                    self.github_limited = true;
+                    let when =
+                        delay.map_or_else(|| "más tarde".to_string(), |s| format!("en {s} s"));
+                    anyhow::bail!("GitHub limitó las consultas. Vuelve a intentarlo {when}.");
+                }
                 Response::Redirect(next) => req = next,
                 Response::Page(page) => {
                     sink.send(Event::Activity(format!("Web · {}", req.host())))?;
