@@ -9,7 +9,10 @@ static ID: AtomicU32 = AtomicU32::new(0);
 struct Lab(PathBuf);
 impl Lab {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
+        Self::under(&std::env::temp_dir())
+    }
+    fn under(base: &std::path::Path) -> Self {
+        let root = base.join(format!(
             "neo-test-{}-{}",
             std::process::id(),
             ID.fetch_add(1, Ordering::Relaxed)
@@ -357,13 +360,19 @@ fn automatico_es_reversible_y_no_cambia_los_permisos() {
 
 #[test]
 fn el_zip_busca_paquetes_junto_al_binario_y_respeta_desde() {
-    let l = Lab::new();
+    let original = std::path::Path::new(env!("CARGO_BIN_EXE_neo"));
+    // Keep the test on the binary's filesystem. Linux can return ETXTBSY
+    // when another parallel test forks during a copy of a large executable.
+    let l = Lab::under(original.parent().unwrap());
     let project = l.0.join("uno");
     let home = l.0.join("home");
     let bin =
         l.0.join("dos")
             .join(format!("neo{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_neo"), &bin).unwrap();
+    #[cfg(unix)]
+    fs::hard_link(original, &bin).unwrap();
+    #[cfg(windows)]
+    fs::copy(original, &bin).unwrap();
     let invoke = |args: &[&str]| {
         Command::new(&bin)
             .current_dir(&project)
