@@ -627,7 +627,11 @@ impl App {
                 );
             }
             "consulta" => self.ask(required()?.into(), Mode::Read),
-            "revisar" => self.ask(required()?.into(), Mode::Review),
+            "revisar" if arg.is_empty() => {
+                self.add(Kind::User, "Revisa mis cambios de Git.");
+                self.start(Job::ReviewGit)
+            }
+            "revisar" => self.ask(arg.into(), Mode::Review),
             "probar" => self.start(Job::Command(vec![
                 "cargo".into(),
                 "test".into(),

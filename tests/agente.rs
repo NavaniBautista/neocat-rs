@@ -409,3 +409,47 @@ async fn odd_permiso_para_exportar_y_para_copiar_a_engram() {
     assert_eq!(fs::read_to_string(l.p.root.join("tema")).unwrap(), topic);
     assert_eq!(fs::read_to_string(l.p.root.join("clave")).unwrap(), l.p.key);
 }
+#[tokio::test]
+async fn revisar_git_usa_solo_el_proyecto_sin_guardar_el_parche() {
+    let mut l = Lab::make();
+    let git = |args: &[&str]| {
+        let s = std::process::Command::new("git")
+            .current_dir(&l.dir)
+            .env_clear()
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(s.success());
+    };
+    git(&["init", "-q"]);
+    fs::write(l.dir.join("otro.txt"), "DATO_DE_OTRO_PROYECTO").unwrap();
+    fs::write(l.p.root.join("agent.env"), "DATO_PROTEGIDO").unwrap();
+    fs::write(l.p.root.join("nota[1].txt"), "ANTES_EN_INDICE").unwrap();
+    git(&["add", "otro.txt", "src/agent.env", "src/nota[1].txt"]);
+    fs::write(l.p.root.join("nota[1].txt"), "DESPUES_EN_DIRECTORIO").unwrap();
+    let mut j = Journal::default();
+    j.remember("MEMORIA_DE_LA_CARPETA").unwrap();
+    j.plan("OBJETIVO_PRIVADO").unwrap();
+    l.p.persist(&j).unwrap();
+    l.cfg.modelo.binario=l.fixture("llama",r#"
+        for arg;do file=$arg;done
+        grep -q 'ANTES_EN_INDICE' "$file"
+        grep -q 'DESPUES_EN_DIRECTORIO' "$file"
+        if grep -Eq 'DATO_PROTEGIDO|DATO_DE_OTRO_PROYECTO|MEMORIA_DE_LA_CARPETA|OBJETIVO_PRIVADO' "$file";then exit 2;fi
+        echo 'Revisado'
+    "#);
+    let (result, n, j) = l.run(Job::ReviewGit, true).await;
+    assert_eq!(result.unwrap(), "Revisado");
+    assert_eq!(n, 0);
+    assert!(
+        !serde_json::to_string(&j)
+            .unwrap()
+            .contains("ANTES_EN_INDICE")
+    );
+    assert!(j.feature.unwrap().evidence.is_empty());
+    l.cfg.modelo.motor = Motor::Nvidia;
+    let (result, n, _) = l.run(Job::ReviewGit, true).await;
+    assert!(result.is_err());
+    assert_eq!(n, 0);
+}

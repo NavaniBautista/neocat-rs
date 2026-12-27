@@ -61,8 +61,8 @@ enum Action {
         #[arg(long)]
         skill: Option<String>,
     },
-    /// Revisa una pregunta sin historial ni herramientas de escritura.
-    Revisar { texto: String },
+    /// Revisa los cambios locales de Git o una pregunta concreta, sin historial.
+    Revisar { texto: Option<String> },
     /// Muestra los cambios rastreados por Git.
     Cambios,
     /// Consulta una dirección HTTPS o busca palabras en la web.
@@ -292,7 +292,8 @@ async fn run() -> Result<()> {
             )
             .await?
         }
-        Some(Action::Revisar { texto }) => {
+        Some(Action::Revisar { texto: None }) => cli::run(Job::ReviewGit, &cfg, &p).await?,
+        Some(Action::Revisar { texto: Some(texto) }) => {
             cli::run(
                 Job::Chat {
                     prompt: texto,

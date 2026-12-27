@@ -110,6 +110,9 @@ fn allowed(s: &str) -> bool {
             .iter()
             .any(|p| s.starts_with(p))
 }
+pub(crate) fn reviewable(path: &str) -> bool {
+    validate(path, false).is_ok()
+}
 fn validate(path: &str, dir: bool) -> Result<&Path> {
     ensure!(
         !path.is_empty() && path.len() <= 1024 && path.split('/').count() < 64,
