@@ -9,6 +9,7 @@ use reqwest::Url;
 use std::path::Path;
 
 const SEARCH: &str = "lite.duckduckgo.com";
+const REPOSITORIES: &str = "https://api.github.com/search/repositories";
 const MAX: usize = 1024 * 1024;
 
 pub struct Request(Url);
@@ -20,12 +21,16 @@ pub enum Response {
 
 /// Only explicit phrases at the start of a single, short message initiate
 /// an eager request. Never send the conversation or a selected file.
-pub fn intent(prompt: &str) -> Option<&str> {
+pub fn intent(prompt: &str) -> Option<String> {
     let prompt = prompt.trim();
     if prompt.contains(char::is_control) || prompt.len() > 2048 {
         return None;
     }
     let lower = prompt.to_ascii_lowercase();
+    if lower.starts_with("busca en github ") {
+        let query = prompt["busca en github ".len()..].trim();
+        return (!query.is_empty() && query.len() <= 256).then(|| format!("github: {query}"));
+    }
     for prefix in [
         "busca en internet ",
         "busca en la web ",
@@ -36,7 +41,7 @@ pub fn intent(prompt: &str) -> Option<&str> {
     ] {
         if lower.starts_with(prefix) {
             let query = prompt[prefix.len()..].trim();
-            return (!query.is_empty() && query.len() <= 512).then_some(query);
+            return (!query.is_empty() && query.len() <= 512).then(|| query.to_owned());
         }
     }
     for prefix in ["", "lee ", "consulta ", "abre ", "resume "] {
@@ -44,7 +49,7 @@ pub fn intent(prompt: &str) -> Option<&str> {
             && url.starts_with("https://")
             && !url.contains(char::is_whitespace)
         {
-            return Some(&prompt[prefix.len()..]);
+            return Some(prompt[prefix.len()..].to_owned());
         }
     }
     None
@@ -53,6 +58,9 @@ pub fn intent(prompt: &str) -> Option<&str> {
 // A model may have copied data from the repo or from a page, even if the
 // destination is trusted. Automatic mode only sends the user's own terms.
 pub fn supplied_by_user(input: &str, prompt: &str) -> bool {
+    if intent(prompt).as_deref() == Some(input) {
+        return true;
+    }
     if input.contains("://") {
         return prompt.split_whitespace().any(|part| part == input);
     }
@@ -70,22 +78,35 @@ pub(crate) fn private_text(s: &str) -> bool {
         "bearer ",
         "password=",
         "password:",
+        "passwd=",
+        "pwd=",
+        "clave=",
         "token=",
         "token:",
         "api_key=",
         "apikey=",
         "api-key=",
+        "?key=",
+        "&key=",
+        "cookie=",
+        "sessionid=",
         "secret=",
         "signature=",
         "access_key=",
         "authorization:",
         "-----begin ",
         "ghp_",
+        "gho_",
+        "ghs_",
+        "ghu_",
+        "ghr_",
         "github_pat_",
         "sk-proj-",
         "/home/",
         "/users/",
         "/mnt/",
+        "/etc/",
+        "/root/",
         "/.ssh/",
         ".env",
         "~/",
@@ -110,7 +131,18 @@ impl Request {
                 && !input.contains('\\'),
             "Revisa la dirección web o las palabras a buscar."
         );
-        let mut url = if !input.starts_with("site:")
+        let mut url = if input.to_ascii_lowercase().starts_with("github:") {
+            let query = input["github:".len()..].trim();
+            ensure!(
+                !query.is_empty() && query.len() <= 256 && !query.contains("://"),
+                "Escribe las palabras para buscar repositorios, por ejemplo github: tokio rust."
+            );
+            let mut url = Url::parse(REPOSITORIES)?;
+            url.query_pairs_mut()
+                .append_pair("q", query)
+                .append_pair("per_page", "5");
+            url
+        } else if !input.starts_with("site:")
             && let Ok(url) = Url::parse(input)
         {
             url
@@ -138,8 +170,14 @@ impl Request {
             "El dominio {host} está fuera de la lista. Si confías en él, usa /internet permitir {host} o neo internet permitir {host}."
         );
         url.set_fragment(None);
+        let decoded = percent_encoding::percent_decode_str(url.as_str())
+            .decode_utf8()
+            .context("La dirección web contiene caracteres inválidos.")?;
         ensure!(
             !private_text(url.as_str())
+                && !private_text(&decoded)
+                && !decoded.contains(char::is_control)
+                && !decoded.contains('\\')
                 && !url
                     .query_pairs()
                     .any(|(k, v)| private_text(&format!("{k}={v}"))),
@@ -209,6 +247,16 @@ impl Request {
             );
             return Ok(Response::Redirect(next));
         }
+        if self.host() == SEARCH
+            && (matches!(code, "202" | "403" | "429")
+                || body.contains("challenge-form")
+                || body.contains("anomaly-modal")
+                || body.contains("bots use DuckDuckGo"))
+        {
+            anyhow::bail!(
+                "DuckDuckGo no aceptó la búsqueda (HTTP {code}). Prueba una URL HTTPS o busca repositorios con /web github: y las palabras clave."
+            );
+        }
         ensure!(
             code == "200",
             "HTTP {code}. No recibí el documento solicitado."
@@ -223,16 +271,13 @@ impl Request {
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
-        if self.host() == SEARCH {
-            ensure!(
-                !body.contains("challenge-form")
-                    && !body.contains("anomaly-modal")
-                    && !body.contains("bots use DuckDuckGo"),
-                "DuckDuckGo pidió una verificación. Consulta directamente una URL HTTPS."
-            );
-        }
         let doc = match mime.as_str() {
             "text/html" | "application/xhtml+xml" => html(body, self.host() == SEARCH),
+            "application/json"
+                if self.host() == "api.github.com" && self.0.path() == "/search/repositories" =>
+            {
+                repositories(body)?
+            }
             t if t.starts_with("text/")
                 || t.ends_with("+json")
                 || matches!(t, "application/json" | "application/xml") =>
@@ -249,6 +294,32 @@ impl Request {
             cut(&text, 18000)
         )))
     }
+}
+
+fn repositories(body: &str) -> Result<String> {
+    let data: serde_json::Value = serde_json::from_str(body)?;
+    let items = data["items"]
+        .as_array()
+        .context("Faltan los resultados de GitHub")?;
+    if items.is_empty() {
+        return Ok("GitHub no encontró repositorios con esas palabras.".into());
+    }
+    let mut result = Vec::new();
+    for item in items.iter().take(5) {
+        let Some(link) = item["html_url"]
+            .as_str()
+            .filter(|u| u.starts_with("https://github.com/"))
+        else {
+            continue;
+        };
+        let description = item["description"].as_str().unwrap_or_default();
+        result.push(format!("{link}\n{}", cut(description, 500)));
+    }
+    ensure!(
+        !result.is_empty(),
+        "GitHub no devolvió enlaces a repositorios."
+    );
+    Ok(result.join("\n\n"))
 }
 
 // Only convert the response to visible text. No execution or subresource requests.
@@ -368,8 +439,14 @@ mod tests {
     }
     #[test]
     fn solo_prepara_consultas_explicitas_y_publicas() {
-        assert_eq!(intent("Busca en la web guía de Rust"), Some("guía de Rust"));
-        assert_eq!(intent("Lee https://docs.rs/"), Some("https://docs.rs/"));
+        assert_eq!(
+            intent("Busca en la web guía de Rust").as_deref(),
+            Some("guía de Rust")
+        );
+        assert_eq!(
+            intent("Lee https://docs.rs/").as_deref(),
+            Some("https://docs.rs/")
+        );
         for input in [
             "No busques en internet nada",
             "Busca en internet uno\ndos",
@@ -391,6 +468,13 @@ mod tests {
             "contacto@persona.test",
             "https://docs.rs/?token=abc",
             "https://docs.rs/?%74oken=abc",
+            "https://docs.rs/?%6bey=abc",
+            "https://docs.rs/%2Fhome%2Fnav",
+            "https://docs.rs/a%40b.example",
+            "https://docs.rs/x%5cusers%5cneo",
+            "https://docs.rs/home%0d%0a",
+            "github: gho_12345",
+            "github: /etc/passwd",
             "Bearer 0000",
         ] {
             assert!(
@@ -399,6 +483,30 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn busqueda_de_repositorios_solo_envia_los_terminos_solicitados() {
+        let prompt = "Busca en GitHub engram language:Go";
+        let terms = intent(prompt).unwrap();
+        assert_eq!(terms, "github: engram language:Go");
+        assert!(supplied_by_user(&terms, prompt));
+        assert!(!supplied_by_user("github: dato", prompt));
+        let request = Request::from_input(&Web::default(), &terms).unwrap();
+        assert_eq!(
+            request.address(),
+            "https://api.github.com/search/repositories?q=engram+language%3AGo&per_page=5"
+        );
+        let reply = repositories(
+            r#"{"items":[
+            {"html_url":"https://github.com/ejemplo/uno","description":"Hola"},
+            {"html_url":"https://github.com.falso.example/ejemplo/dos","description":"Falso"}
+        ]}"#,
+        )
+        .unwrap();
+        assert_eq!(reply, "https://github.com/ejemplo/uno\nHola");
+        assert!(repositories("{}").is_err());
+        assert!(Request::from_input(&Web::default(), "github:").is_err());
+    }
+
     #[test]
     fn texto_y_destino_sin_interpretar_scripts() {
         let doc = html(

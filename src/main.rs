@@ -71,7 +71,10 @@ enum Action {
     /// Muestra los cambios rastreados por Git.
     Cambios,
     /// Consulta una dirección HTTPS o busca palabras en la web.
-    Web { consulta: String },
+    Web {
+        #[arg(required = true, num_args = 1..)]
+        consulta: Vec<String>,
+    },
     /// Ver actividad o elegir el seguimiento, Engram y la web de esta carpeta.
     Automatico {
         #[arg(value_enum)]
@@ -350,7 +353,7 @@ async fn run() -> Result<()> {
             .await?
         }
         Some(Action::Cambios) => cli::run(Job::Diff, &cfg, &p).await?,
-        Some(Action::Web { consulta }) => cli::run(Job::Web(consulta), &cfg, &p).await?,
+        Some(Action::Web { consulta }) => cli::run(Job::Web(consulta.join(" ")), &cfg, &p).await?,
         Some(Action::Automatico { modo }) => {
             let _lease = modo.map(|_| p.lock()).transpose()?;
             let mut j = p.journal()?;

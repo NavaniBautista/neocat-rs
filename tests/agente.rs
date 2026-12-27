@@ -633,6 +633,52 @@ async fn busqueda_automatica_tiene_fuente_y_no_necesita_edicion() {
 }
 
 #[tokio::test]
+async fn busqueda_directa_en_github_y_desafio_web_sin_reenvio() {
+    let mut l = Lab::make();
+    l.cfg.web.modo = neocat_rs::config::Internet::Automatico;
+    l.cfg.web.bin_curl = l.fixture("curl", r#"
+        for arg; do url=$arg; done
+        echo "$url" >> visitas
+        case "$url" in
+            'https://api.github.com/search/repositories?q=engram&per_page=5')
+            printf '{"items":[{"html_url":"https://github.com/ejemplo/engram","description":"MEMORIA_REAL"}]}\n200\napplication/json; charset=utf-8\t';;
+            'https://lite.duckduckgo.com/lite/?q=engram')
+            printf '<form id="challenge-form"></form>\n202\ntext/html\t';;
+            *) exit 1;;
+        esac
+    "#);
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"
+        for arg; do file=$arg; done
+        grep -q 'MEMORIA_REAL' "$file"
+        echo 'Es una memoria'
+    "#,
+    );
+    let (answer, count, _) = l
+        .run(question("Busca en GitHub engram", Mode::Read), false)
+        .await;
+    assert!(
+        answer
+            .unwrap()
+            .contains("https://api.github.com/search/repositories")
+    );
+    assert_eq!(count, 0);
+    let (error, count, _) = l
+        .run(question("Busca en internet engram", Mode::Read), false)
+        .await;
+    assert!(error.unwrap_err().to_string().contains("DuckDuckGo"));
+    assert_eq!(count, 0);
+    assert_eq!(
+        fs::read_to_string(l.p.root.join("visitas"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
 async fn web_revalida_redirecciones_y_pide_cada_permiso() {
     let mut l = Lab::make();
     l.cfg.web.bin_curl = l.fixture(

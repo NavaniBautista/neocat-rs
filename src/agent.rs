@@ -721,7 +721,7 @@ fn catalog(c: &Config, mode: Mode, can_plan: bool) -> Vec<Value> {
     {
         tools.push(tool(
                 "web",
-                &format!("Lee una URL HTTPS o busca con palabras públicas en DuckDuckGo. Nunca incluyas datos privados, rutas locales ni código del proyecto. Cita la URL al responder. Dominios permitidos: {}.",c.web.dominios.join(", ")),
+                &format!("Lee una URL HTTPS o busca con palabras públicas en DuckDuckGo. Para buscar repositorios en GitHub usa github: y los términos. Nunca incluyas datos privados, rutas locales ni código del proyecto. Cita la URL al responder. Dominios permitidos: {}.",c.web.dominios.join(", ")),
                 json!({"consulta":txt}), &["consulta"],
             ));
     }
@@ -940,7 +940,7 @@ async fn chat(
         && tools.iter().any(|tool| tool["function"]["name"] == "web")
         && let Some(input) = crate::web::intent(prompt)
     {
-        let page = browser.read(c, p, input, sink).await?;
+        let page = browser.read(c, p, &input, sink).await?;
         let call = Call {
             herramienta: "web".into(),
             argumentos: json!({"consulta": input}),

@@ -728,6 +728,7 @@ dependencies = [
  "clap",
  "crossterm",
  "hound",
+ "percent-encoding",
  "reqwest",
  "rustix",
  "serde",
