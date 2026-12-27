@@ -248,17 +248,19 @@ pub fn automation_report(c: &Config, j: &Journal) -> String {
     } else {
         "apagado"
     };
+    let missing =
+        c.gentleman.engram && crate::config::executable(&c.gentleman.bin_engram).is_none();
     let memory = if !c.gentleman.engram {
         "apagado"
-    } else if crate::config::executable(&c.gentleman.bin_engram).is_none() {
-        "falta instalarlo con neo instalar --gentleman engram --aplicar"
+    } else if missing {
+        "pendiente de instalación"
     } else if j.notebook.pending {
         "resumen pendiente"
     } else {
         "habilitado"
     };
     let mut text = format!(
-        "Seguimiento · {follow}\nEngram · {memory}\nWeb · {}\nPermisos · {}\n\n/automatico activar  Planes, Engram y web automática.\n/automatico local    Planes sin Engram ni web.\n/automatico apagar   Detener las tres funciones.\n\n/internet permite ajustar la web por separado. Cada edición y comando requiere Ctrl+Y.",
+        "Seguimiento · {follow}\nEngram · {memory}\nWeb · {}\nPermisos · {}",
         c.web.modo.label(),
         c.permisos.label()
     );
@@ -272,11 +274,21 @@ pub fn automation_report(c: &Config, j: &Journal) -> String {
                 plan.tasks.len()
             ));
         }
-        text.push_str("\n/odd muestra las tareas y sus evidencias.");
+        text.push_str("\n/odd   Ver tareas y evidencias");
     }
     let log = j.notebook.report();
     if !log.is_empty() {
-        text.push_str(&format!("\n\nActividad reciente · esta carpeta\n{log}"));
+        text.push_str("\n\nActividad reciente · esta carpeta");
+        for line in log.lines().rev() {
+            text.push('\n');
+            text.push_str(line);
+        }
+    }
+    text.push_str("\n\n/automatico activar  Planes, Engram y web\n/automatico local    Solo planes y memoria local\n/automatico apagar   Detener las tres funciones\n/internet            Ajustar la web\n\nCtrl+Y autoriza una sola edición o comando.");
+    if missing {
+        text.push_str(
+            "\n\nPara instalar Engram desde la terminal\nneo instalar --gentleman engram --aplicar",
+        );
     }
     text
 }

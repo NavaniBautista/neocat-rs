@@ -200,7 +200,7 @@ impl Line {
         }
     }
 }
-fn lines(text: &str, w: usize, kind: Kind) -> Vec<Line> {
+fn lines(text: &str, w: usize, kind: Kind, prose: bool) -> Vec<Line> {
     let mut current = Vec::new();
     let mut code = false;
     for raw in text.split('\n') {
@@ -228,7 +228,13 @@ fn lines(text: &str, w: usize, kind: Kind) -> Vec<Line> {
         } else {
             TEXT
         };
-        for row in wrap(raw, w) {
+        let wrap_line =
+            if prose && !code && !fence && !raw.starts_with([' ', '+', '-', '$', '@', '|']) {
+                screen::wrap_prose
+            } else {
+                wrap
+            };
+        for row in wrap_line(raw, w) {
             current.push(Line::new(&row, fg, strong));
         }
     }
@@ -331,14 +337,14 @@ fn transcript(f: &mut Frame, a: &App, top: usize, bottom: usize) {
                 false,
             ));
         } else {
-            content.extend(lines(&entry.text, w, entry.kind));
+            content.extend(lines(&entry.text, w, entry.kind, entry.kind == Kind::Cat));
         }
         last_tool = entry.kind == Kind::Tool;
     }
     if !a.streaming.is_empty() {
         content.push(Line::new("", TEXT, false));
         content.push(Line::new("Neo", PEACH, true));
-        content.extend(lines(&a.streaming, w, Kind::Cat));
+        content.extend(lines(&a.streaming, w, Kind::Cat, true));
     }
     if a.busy() && a.streaming.is_empty() {
         content.push(Line::new("", TEXT, false));
@@ -356,7 +362,7 @@ fn transcript(f: &mut Frame, a: &App, top: usize, bottom: usize) {
             content.push(Line::new(&a.message, SUB, false));
         }
         if !a.partial.is_empty() {
-            content.extend(lines(&a.partial, w, Kind::Note));
+            content.extend(lines(&a.partial, w, Kind::Note, true));
         }
     }
     put_lines(
@@ -454,7 +460,7 @@ fn overlay(f: &mut Frame, a: &App, overlay: &Overlay, top: usize) {
         }
         let start = top + if h > 15 { 2 } else { 1 };
         let visible = h - start - 3;
-        content.extend(lines(body, span, Kind::Cat));
+        content.extend(lines(body, span, Kind::Cat, !consent));
         put_lines(
             f,
             a,

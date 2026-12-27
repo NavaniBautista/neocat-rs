@@ -125,6 +125,43 @@ pub fn wrap(s: &str, width: usize) -> Vec<String> {
     }
     lines
 }
+/// Prefer a space for prose. Long links still wrap at grapheme boundaries.
+/// Diff and command previews use the exact column-based wrapper above.
+pub fn wrap_prose(s: &str, columns: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let text = clean(s).replace('\t', "    ");
+    for paragraph in text.split('\n') {
+        let mut rest = paragraph;
+        loop {
+            let mut used = 0;
+            let mut space = None;
+            let mut end = rest.len();
+            for (i, g) in rest.grapheme_indices(true) {
+                if g == " " && i > 0 {
+                    space = Some(i);
+                }
+                used += cell_width(g);
+                if used > columns.max(2) {
+                    end = space.unwrap_or(i);
+                    break;
+                }
+            }
+            if end == rest.len() {
+                lines.push(rest.to_owned());
+                break;
+            }
+            let part = rest[..end].trim_end_matches(' ');
+            if !part.is_empty() {
+                lines.push(part.to_owned());
+            }
+            rest = rest[end..].trim_start_matches(' ');
+            if rest.is_empty() {
+                break;
+            }
+        }
+    }
+    lines
+}
 impl Frame {
     pub fn new(w: usize, h: usize, mono: bool) -> Self {
         let (w, h) = (w.clamp(1, 500), h.clamp(1, 200));
@@ -352,6 +389,19 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn los_paneles_respetan_palabras_y_grupos_de_caracteres() {
+        assert_eq!(
+            wrap_prose("Consulta los sitios", 13),
+            ["Consulta los", "sitios"]
+        );
+        assert_eq!(
+            wrap_prose("neo  web\n\nuna frase", 9),
+            ["neo  web", "", "una frase"]
+        );
+        assert_eq!(wrap_prose("áb猫cd", 2), ["áb", "猫", "cd"]);
+        assert_eq!(wrap("uno dos", 5), ["uno d", "os"]);
+    }
     #[test]
     fn ancho_y_repintado() {
         assert_eq!(width("áe\u{301}🐈猫"), 6);

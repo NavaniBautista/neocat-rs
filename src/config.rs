@@ -151,7 +151,7 @@ impl Web {
 
     pub fn report(&self) -> String {
         format!(
-            "Web · {}\n\n/internet pregunta    Pido permiso para cada consulta.\n/internet automatico  Consulto los sitios elegidos con tus palabras. Si el modelo agrega datos, te pregunto.\n/internet apagado     Desactivo la herramienta web.\n\n/internet permitir docs.rs\n/internet bloquear docs.rs\n\nDominios permitidos en esta carpeta\n{}\n\nEsta preferencia solo controla las lecturas web. NVIDIA, MCP y los programas que autorices tienen sus propios permisos.",
+            "Web · {}\n\n/internet pregunta    Pedir permiso\n/internet automatico  Usar tus palabras\n/internet apagado     Apagar la web\n\n/internet permitir ejemplo.org\n/internet bloquear ejemplo.org\n\nSi el modelo agrega datos, te pregunto.\n\nDominios permitidos en esta carpeta\n{}\n\nEsta preferencia controla las lecturas web. NVIDIA, MCP y los programas que autorices tienen sus propios permisos.",
             self.modo.label(),
             self.dominios.join(", ")
         )
