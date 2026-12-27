@@ -107,6 +107,7 @@ pub fn inventory(cfg: &Config) -> String {
 
 pub enum Memory<'a> {
     Save(&'a str),
+    Document { topic: &'a str, text: &'a str },
     Search(&'a str),
     Context,
 }
@@ -117,6 +118,15 @@ pub async fn engram(cfg: &Config, p: &Project, action: Memory<'_>) -> Result<Str
     );
     let mut cmd = process::command(&cfg.gentleman.bin_engram, &p.root)?;
     let args = match action {
+        Memory::Document { topic, text } => vec![
+            "save".into(),
+            format!("Neo · {topic}"),
+            text.into(),
+            "--topic".into(),
+            topic.into(),
+            "--type".into(),
+            "architecture".into(),
+        ],
         Memory::Save(text) => {
             ensure!(
                 !text.starts_with('-') && !text.trim().is_empty(),

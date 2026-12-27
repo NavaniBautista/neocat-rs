@@ -141,3 +141,21 @@ fn preferencias_locales_separadas_y_web_sin_permiso_en_tuberias() {
     assert!(!r.status.success());
     assert!(String::from_utf8_lossy(&r.stderr).contains("autorización"));
 }
+#[test]
+fn retomar_odd_entre_procesos_y_archivar_el_resultado() {
+    let l = Lab::new();
+    l.ok("uno", &["plan", "Hacer un saludo"]);
+    let doc = l.ok(
+        "uno",
+        &["odd", "tarea", "Saludar a Neo | El saludo dice Hola"],
+    );
+    assert!(doc.contains("## Specs") && doc.contains("[ ] T1") && doc.contains("## Log"));
+    let r = l.cmd("uno").args(["odd", "cerrar"]).output().unwrap();
+    assert!(!r.status.success());
+    l.ok("uno", &["odd", "evidencia", "El saludo muestra Hola"]);
+    l.ok("uno", &["odd", "verificar", "T1", "E1"]);
+    l.ok("uno", &["odd", "cerrar"]);
+    let report = l.ok("uno", &["odd", "ultimo"]);
+    assert!(report.contains("[x] T1") && report.contains("El saludo muestra Hola"));
+    assert!(!l.ok("dos", &["odd"]).contains("Hacer un saludo"));
+}

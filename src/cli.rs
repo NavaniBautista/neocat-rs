@@ -107,3 +107,20 @@ pub async fn events(p: &Project, json: bool) -> Result<()> {
         }
     }
 }
+pub async fn odd(p: &Project, c: &Config, line: &str) -> Result<String> {
+    use crate::odd::{ResultView, handle};
+    let read_only = matches!(
+        line.split_whitespace().next(),
+        None | Some("ayuda" | "ultimo" | "exportar" | "engram")
+    );
+    let _lease = if read_only { None } else { Some(p.lock()?) };
+    let mut j = p.journal()?;
+    match handle(&mut j, line)? {
+        ResultView::Show(view) => Ok(view),
+        ResultView::Save(view) => {
+            p.persist(&j)?;
+            Ok(view)
+        }
+        ResultView::Job(job) => run(job, c, p).await,
+    }
+}

@@ -347,3 +347,56 @@ fn parar_todas_excluye_carpetas_inactivas() {
     assert_eq!(Project::stop_all(&paths).unwrap(), 1);
     assert!(!otro.take_stop());
 }
+#[tokio::test]
+async fn odd_permiso_para_exportar_y_para_copiar_a_engram() {
+    let mut l = Lab::make();
+    let mut j = Journal::default();
+    j.plan("Salida con acentos").unwrap();
+    neocat_rs::odd::handle(&mut j, "tarea Exportación | Comprueba el texto en español").unwrap();
+    let feature = j.feature.as_ref().unwrap();
+    let path = l.p.root.join(feature.path());
+    let topic = feature.topic();
+    let doc = feature.document();
+    l.p.persist(&j).unwrap();
+    let (r, n, _) = l.run(Job::ExportOdd, false).await;
+    assert!(r.is_err() && n == 1 && !path.exists());
+    let (r, n, mut j) = l.run(Job::ExportOdd, true).await;
+    assert!(r.is_ok() && n == 1);
+    assert_eq!(fs::read_to_string(&path).unwrap(), doc);
+    j.progress("Ya funciona", false).unwrap();
+    l.p.persist(&j).unwrap();
+    let (r, n, mut j) = l.run(Job::ExportOdd, true).await;
+    assert!(r.is_ok() && n == 1);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        j.feature.as_ref().unwrap().document()
+    );
+    fs::write(&path, "Edición hecha por mí").unwrap();
+    j.progress("Segunda edición", false).unwrap();
+    l.p.persist(&j).unwrap();
+    let (r, n, _) = l.run(Job::ExportOdd, true).await;
+    assert!(r.is_err() && n == 0);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Edición hecha por mí");
+    l.cfg.gentleman.engram = true;
+    l.cfg.gentleman.bin_engram = l.fixture(
+        "engram",
+        r#"
+        [ "$1" = save ]
+        [ "$4" = --topic ]
+        [ "$8" = --project ]
+        printf %s "$3" > memoria
+        printf %s "$5" > tema
+        printf %s "$9" > clave
+    "#,
+    );
+    let (r, n, _) = l.run(Job::MirrorOdd, false).await;
+    assert!(r.is_err() && n == 1 && !l.p.root.join("memoria").exists());
+    let (r, n, _) = l.run(Job::MirrorOdd, true).await;
+    assert!(r.is_ok() && n == 1);
+    assert_eq!(
+        fs::read_to_string(l.p.root.join("memoria")).unwrap(),
+        j.feature.unwrap().document()
+    );
+    assert_eq!(fs::read_to_string(l.p.root.join("tema")).unwrap(), topic);
+    assert_eq!(fs::read_to_string(l.p.root.join("clave")).unwrap(), l.p.key);
+}

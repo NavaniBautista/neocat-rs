@@ -138,6 +138,11 @@ enum Action {
         #[arg(default_value = "")]
         objetivo: String,
     },
+    /// Gestiona tareas y comprobaciones. Consulta neo odd ayuda.
+    Odd {
+        #[arg(trailing_var_arg = true)]
+        argumentos: Vec<String>,
+    },
     /// Lista las sesiones de este proyecto.
     Sesiones,
 }
@@ -388,6 +393,7 @@ async fn run() -> Result<()> {
                 result
             }
         }
+        Some(Action::Odd { argumentos }) => cli::odd(&p, &cfg, &argumentos.join(" ")).await?,
         Some(Action::Sesiones) => p.journal()?.list(),
         _ => bail!("Usa neo --help para ver los comandos."),
     };

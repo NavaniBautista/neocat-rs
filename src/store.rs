@@ -300,9 +300,16 @@ pub struct Feature {
     pub steps: Vec<String>,
     pub evidence: Vec<String>,
     pub started: u64,
+    #[serde(default)]
+    pub tasks: Vec<crate::odd::Task>,
+    #[serde(default)]
+    pub log: Vec<String>,
 }
 impl Feature {
     pub fn report(&self) -> String {
+        if !self.tasks.is_empty() {
+            return self.document();
+        }
         let mut s = format!("Objetivo\n{}\n\nAvances", self.goal);
         for (i, step) in self.steps.iter().enumerate() {
             s.push_str(&format!("\n{}. {step}", i + 1));
@@ -314,8 +321,8 @@ impl Feature {
         if self.evidence.is_empty() {
             s.push_str("\nFalta verificar el resultado.");
         }
-        for ev in &self.evidence {
-            s.push_str(&format!("\n• {ev}"))
+        for (i, ev) in self.evidence.iter().enumerate() {
+            s.push_str(&format!("\nE{} · {ev}", i + 1))
         }
         s
     }
@@ -379,6 +386,8 @@ impl Journal {
                 steps: vec![],
                 evidence: vec![],
                 started: seconds(),
+                tasks: vec![],
+                log: vec![],
             });
         }
         Ok(self
@@ -407,6 +416,10 @@ impl Journal {
         ensure!(
             !f.evidence.is_empty(),
             "Agrega una comprobación con /evidencia antes de cerrar."
+        );
+        ensure!(
+            f.tasks.iter().all(|t| t.proof.is_some()),
+            "Falta vincular evidencia a alguna tarea. Usa /odd verificar T1 E1."
         );
         self.finished.push(self.feature.take().unwrap());
         Ok(())

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 pub const MODELS: [Motor; 4] = [Motor::Auto, Motor::Servidor, Motor::Gguf, Motor::Nvidia];
 pub const COMMANDS: &[(&str, &str)] = &[
     ("plan", "Ver o iniciar un objetivo"),
+    ("odd", "Vincular tareas, pruebas y evidencias"),
     ("consulta", "Investigar sin modificar archivos"),
     ("revisar", "Revisión independiente de solo lectura"),
     ("cambios", "Ver diferencias de Git"),
@@ -575,6 +576,17 @@ impl App {
                 self.journal.notes.remove(n - 1);
                 self.persist()?;
                 self.add(Kind::Note, "Eliminé esa nota de la memoria local.");
+            }
+            "odd" => {
+                use crate::odd::ResultView;
+                match crate::odd::handle(&mut self.journal, arg)? {
+                    ResultView::Show(view) => self.panel("ODD · Documento del proyecto", view),
+                    ResultView::Save(view) => {
+                        self.persist()?;
+                        self.panel("ODD · Datos guardados en esta carpeta", view);
+                    }
+                    ResultView::Job(job) => self.start(job),
+                }
             }
             "plan" => {
                 let summary = self.journal.plan(arg)?;

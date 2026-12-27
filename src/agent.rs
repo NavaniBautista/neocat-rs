@@ -60,6 +60,8 @@ pub enum Job {
     Undo,
     Command(Vec<String>),
     Web(String),
+    ExportOdd,
+    MirrorOdd,
     Gga,
     GentleDoctor,
     Diff,
@@ -212,6 +214,62 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
         }
         Job::Diff => diff(p).await,
         Job::Web(query) => web(c, p, &query, sink).await,
+        Job::ExportOdd => {
+            let feature = j.feature.as_ref().context("Inicia un objetivo con /plan")?;
+            let path = feature.path();
+            let doc = feature.document();
+            let w = Workspace::new(&p.root)?;
+            let proposal = if let Some(previous) = j.changes.iter().rev().find(|a| a.path == path) {
+                let current = w.read(&path)?;
+                ensure!(
+                    current == previous.after,
+                    "El documento cambió por fuera de Neo. Conservé tu versión. Consulta /odd para comparar."
+                );
+                if current == doc {
+                    return Ok(format!("{path} ya está actualizado."));
+                }
+                w.edit(&path, &current, &doc)?
+            } else {
+                w.create(&path, &doc)?
+            };
+            sink.confirm(
+                "¿Guardo el documento ODD en el proyecto?",
+                &proposal.preview(),
+            )
+            .await?;
+            sink.state(Mood::Type, "Guardando el documento de trabajo")?;
+            sink.send(Event::Changed(w.apply(&proposal)?))?;
+            Ok(format!("Documento guardado en {path}."))
+        }
+        Job::MirrorOdd => {
+            let f = j.feature.as_ref().context("Inicia un objetivo con /plan")?;
+            let text = f.document();
+            let topic = f.topic();
+            ensure!(
+                c.gentleman.engram,
+                "Activa gentleman.engram en neo.toml para conectar la memoria externa"
+            );
+            ensure!(
+                text.len() <= 48000,
+                "El documento excede 48 000 bytes. Guarda solo la decisión importante con /guardar."
+            );
+            sink.confirm(
+                "¿Copio este documento a Engram?",
+                &format!("Proyecto · {}\nTema · {topic}\n\n{text}", p.key),
+            )
+            .await?;
+            sink.state(Mood::Type, "Guardando una copia en Engram")?;
+            gentle::engram(
+                c,
+                p,
+                Memory::Document {
+                    topic: &topic,
+                    text: &text,
+                },
+            )
+            .await?;
+            Ok(format!("Actualicé {topic} en Engram."))
+        }
         Job::Command(args) => {
             let out = execute(p, &args, sink, false).await?;
             ensure!(out.status.success(), "El comando falló.\n{}", out.summary());

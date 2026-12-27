@@ -3,6 +3,7 @@ pub mod cli;
 pub mod config;
 pub mod gentle;
 pub mod model;
+pub mod odd;
 pub mod process;
 pub mod store;
 pub mod ui;
