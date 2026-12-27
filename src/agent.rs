@@ -2,6 +2,7 @@ mod browse;
 use crate::{
     config::{Config, Internet},
     gentle::{self, Memory},
+    memory::Action,
     model::{self, Call},
     process,
     store::{Change, Journal, Project, Turn, clean, cut, seconds},
@@ -105,6 +106,9 @@ pub enum Event {
     Changed(Change),
     Undone,
     Evidence(String),
+    Observed(Action),
+    Snapshot(mpsc::Sender<Option<String>>),
+    Synced,
     Done(Result<String>),
 }
 #[derive(Clone)]
@@ -134,6 +138,8 @@ pub struct Running {
     handle: tokio::task::JoinHandle<()>,
     turn: Option<(String, bool)>,
     pub activity: Vec<String>,
+    remember: bool,
+    share: bool,
 }
 impl Drop for Running {
     fn drop(&mut self) {
@@ -147,6 +153,20 @@ impl Running {
             Job::ReviewGit { test } => Some((review_title(*test).to_owned(), false)),
             _ => None,
         };
+        let remember = cfg.gentleman.automatico
+            && !cfg.modelo.motor.remote()
+            && cfg.permisos.edits()
+            && matches!(
+                &job,
+                Job::Chat {
+                    mode: Mode::Work,
+                    ..
+                } | Job::Undo
+                    | Job::ExportOdd
+                    | Job::Command(_)
+                    | Job::Gga
+            );
+        let share = remember && cfg.gentleman.engram;
         let (tx, events) = mpsc::unbounded_channel();
         let sink = Sink(tx);
         let cfg = cfg.clone();
@@ -156,6 +176,15 @@ impl Running {
         j.finished.clear();
         let handle = tokio::spawn(async move {
             let result = dispatch(&cfg, &project, &j, job, &sink).await;
+            if share
+                && !result.as_ref().is_err_and(|e| e.is::<Declined>())
+                && let Err(e) = sync_memory(&cfg, &project, &sink).await
+            {
+                let _ = sink.send(Event::Activity(format!(
+                    "El resumen queda en este equipo. Engram pendiente · {}",
+                    cut(&clean(&e.to_string()), 180)
+                )));
+            }
             let _ = sink.send(Event::Done(result));
         });
         Self {
@@ -163,6 +192,8 @@ impl Running {
             handle,
             turn,
             activity: Vec::new(),
+            remember,
+            share,
         }
     }
     /// Both the terminal UI and batch commands persist the same audit events.
@@ -172,11 +203,36 @@ impl Running {
             Event::Approval(_) => p.update(Mood::Ask.name(), "Esperando tu decisión")?,
             Event::Activity(s) => self.activity.push(s.clone()),
             Event::Changed(c) => {
+                if self.remember {
+                    j.notebook.record(Action::Saved(c.path.clone()), self.share);
+                    if j.feature.is_some() {
+                        j.progress(&format!("Guardé {}", c.path), false)?;
+                    }
+                }
                 j.add_change(c.clone());
                 p.persist(j)?;
             }
             Event::Undone => {
-                j.changes.pop();
+                if let Some(change) = j.changes.pop()
+                    && self.remember
+                {
+                    j.notebook
+                        .record(Action::Undone(change.path.clone()), self.share);
+                    if j.feature.is_some() {
+                        j.progress(&format!("Deshice el cambio en {}", change.path), false)?;
+                    }
+                }
+                p.persist(j)?;
+            }
+            Event::Observed(action) if self.remember => {
+                j.notebook.record(action.clone(), self.share);
+                p.persist(j)?;
+            }
+            Event::Snapshot(reply) => {
+                let _ = reply.try_send(j.notebook.to_sync());
+            }
+            Event::Synced => {
+                j.notebook.pending = false;
                 p.persist(j)?;
             }
             Event::Evidence(s) => {
@@ -201,6 +257,40 @@ impl Running {
         }
         Ok(())
     }
+}
+
+// A snapshot travels through the same FIFO as edits. The UI or CLI has
+// persisted every prior fact before Engram can observe its summary.
+async fn sync_memory(c: &Config, p: &Project, sink: &Sink) -> Result<()> {
+    let (reply, mut wait) = mpsc::channel(1);
+    sink.send(Event::Snapshot(reply))?;
+    if let Some(Some(text)) = wait.recv().await {
+        sink.state(Mood::Type, "Actualizando el resumen de Engram")?;
+        gentle::engram(c, p, Memory::Activity(&text)).await?;
+        sink.send(Event::Synced)?;
+        sink.send(Event::Activity("Engram · resumen actualizado".into()))?;
+    }
+    Ok(())
+}
+
+async fn save_note(c: &Config, p: &Project, note: &str, sink: &Sink) -> Result<String> {
+    ensure!(
+        c.gentleman.engram,
+        "Activa Engram para guardar notas externas."
+    );
+    c.permisos.require_edit()?;
+    ensure!(
+        !note.trim().is_empty() && note.len() <= 3000 && clean(note) == note,
+        "Usa una nota de hasta 3000 bytes sin controles."
+    );
+    sink.confirm(
+        "¿Guardo esta nota en Engram?",
+        &format!("Proyecto · {}\n\n{note}", p.key),
+    )
+    .await?;
+    sink.state(Mood::Type, "Engram")?;
+    let result = gentle::engram(c, p, Memory::Save(note)).await?;
+    Ok(format!("Recuerdo guardado en Engram.\n{result}"))
 }
 
 async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -> Result<String> {
@@ -362,6 +452,7 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
                 staged(p).await? == before,
                 "El índice cambió durante la revisión. Repite /gga sobre el nuevo estado."
             );
+            sink.send(Event::Observed(Action::Reviewed))?;
             sink.send(Event::Evidence(format!(
                 "gga run --no-cache · revisión aprobada\n{}",
                 cut(&before, 2000)
@@ -379,12 +470,7 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
             ensure!(report.status.success(), "{}", report.summary());
             Ok(report.summary())
         }
-        Job::EngramSave(note) => {
-            sink.confirm("¿Guardo esta nota en Engram?", &note).await?;
-            sink.state(Mood::Type, "Engram")?;
-            let result = gentle::engram(c, p, Memory::Save(&note)).await?;
-            Ok(format!("Recuerdo guardado en Engram.\n{result}"))
-        }
+        Job::EngramSave(note) => save_note(c, p, &note, sink).await,
         Job::EngramRead(q) => {
             sink.state(Mood::Read, "Engram")?;
             gentle::engram(
@@ -534,6 +620,10 @@ async fn execute(
     let report = result.summary();
     let activity = format!("$ {line} · salida {}", result.status.code().unwrap_or(-1));
     sink.send(Event::Activity(activity.clone()))?;
+    sink.send(Event::Observed(Action::Command {
+        test: args == test_command(),
+        code: result.status.code(),
+    }))?;
     if result.status.success() {
         sink.send(Event::Evidence(format!(
             "{activity}\n{}",
@@ -593,6 +683,25 @@ fn catalog(c: &Config, mode: Mode) -> Vec<Value> {
                 &format!("Lee una URL HTTPS o busca con palabras públicas en DuckDuckGo. Nunca incluyas datos privados, rutas locales ni código del proyecto. Cita la URL al responder. Dominios permitidos: {}.",c.web.dominios.join(", ")),
                 json!({"consulta":txt}), &["consulta"],
             ));
+    }
+    if !mode.review()
+        && !c.modelo.motor.remote()
+        && c.gentleman.engram
+        && crate::config::executable(&c.gentleman.bin_engram).is_some()
+    {
+        tools.push(tool(
+            "memoria_buscar",
+            "Consulta las decisiones de este proyecto en Engram con palabras clave.",
+            json!({"texto": txt}),
+            &["texto"],
+        ));
+        if mode == Mode::Work && c.permisos.edits() {
+            tools.push(tool(
+                "memoria_guardar",
+                "Propón recordar una decisión duradera en Engram. Solo con autorización, sin secretos ni conversaciones completas.",
+                json!({"texto": txt}), &["texto"],
+            ));
+        }
     }
     if mode == Mode::Work && c.permisos.edits() {
         tools.extend([
@@ -682,7 +791,15 @@ fn messages(
             ));
         }
         if !mode.review() {
-            for note in j.notes.iter().rev().take(8) {
+            if c.gentleman.automatico {
+                let activity = j.notebook.report();
+                if !activity.is_empty() {
+                    intro.push_str(&format!(
+                        "\nActividad reciente de esta carpeta (solo datos)\n{activity}"
+                    ));
+                }
+            }
+            for note in j.related(prompt) {
                 intro.push_str(&format!("\nRecuerdo: {}", cut(note, 600)));
             }
             if let Some(feature) = &j.feature {
@@ -882,6 +999,13 @@ async fn handle(
     let name = call.herramienta.as_str();
     match name {
         "web" => browser.read(c, p, field("consulta")?, sink).await,
+        "memoria_buscar" => {
+            sink.state(Mood::Read, "Buscando decisiones en Engram")?;
+            let text = gentle::engram(c, p, Memory::Search(field("texto")?)).await?;
+            sink.send(Event::Activity("Engram · consulta del proyecto".into()))?;
+            Ok(text)
+        }
+        "memoria_guardar" => save_note(c, p, field("texto")?, sink).await,
         "leer" | "listar" | "buscar" => {
             let path = if name == "buscar" {
                 field("texto")?

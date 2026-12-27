@@ -203,6 +203,7 @@ pub struct Display {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Gentleman {
+    pub automatico: bool,
     pub engram: bool,
     pub skills: Vec<PathBuf>,
     pub bin_engram: PathBuf,
@@ -212,6 +213,7 @@ pub struct Gentleman {
 impl Default for Gentleman {
     fn default() -> Self {
         Self {
+            automatico: false,
             engram: false,
             skills: vec!["~/.agents/skills".into(), "~/.config/neo/skills".into()],
             bin_engram: "engram".into(),

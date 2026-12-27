@@ -266,6 +266,7 @@ pub struct Status {
 pub struct Journal {
     pub history: Vec<Turn>,
     pub notes: Vec<String>,
+    pub notebook: crate::memory::Notebook,
     pub feature: Option<Feature>,
     pub finished: Vec<Feature>,
     pub sessions: Vec<Session>,

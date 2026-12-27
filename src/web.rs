@@ -64,7 +64,7 @@ pub fn supplied_by_user(input: &str, prompt: &str) -> bool {
         .all(|word| terms.contains(&word))
 }
 
-fn private_text(s: &str) -> bool {
+pub(crate) fn private_text(s: &str) -> bool {
     let lower = s.to_ascii_lowercase();
     [
         "bearer ",

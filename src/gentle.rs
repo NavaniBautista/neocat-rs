@@ -91,7 +91,14 @@ pub fn inventory(cfg: &Config) -> String {
             .unwrap_or_else(|| "no instalado".into());
         s.push_str(&format!("{name}  ·  {state}\n"));
     }
-    s.push_str(if g.engram {
+    s.push_str(if g.automatico {
+        "Seguimiento automático · activo\n"
+    } else {
+        "Seguimiento automático · apagado\n"
+    });
+    s.push_str(if g.engram && executable(&g.bin_engram).is_none() {
+        "Memoria local · Engram pendiente de instalación"
+    } else if g.engram {
         "Memoria local + Engram"
     } else {
         "Memoria local · Engram desactivado"
@@ -107,6 +114,7 @@ pub fn inventory(cfg: &Config) -> String {
 
 pub enum Memory<'a> {
     Save(&'a str),
+    Activity(&'a str),
     Document { topic: &'a str, text: &'a str },
     Search(&'a str),
     Context,
@@ -118,6 +126,15 @@ pub async fn engram(cfg: &Config, p: &Project, action: Memory<'_>) -> Result<Str
     );
     let mut cmd = process::command(&cfg.gentleman.bin_engram, &p.root)?;
     let args = match action {
+        Memory::Activity(text) => vec![
+            "save".into(),
+            "Neo · Actividad reciente".into(),
+            text.into(),
+            "--topic".into(),
+            "neo/actividad".into(),
+            "--type".into(),
+            "session_summary".into(),
+        ],
         Memory::Document { topic, text } => vec![
             "save".into(),
             format!("Neo · {topic}"),
@@ -129,8 +146,11 @@ pub async fn engram(cfg: &Config, p: &Project, action: Memory<'_>) -> Result<Str
         ],
         Memory::Save(text) => {
             ensure!(
-                !text.starts_with('-') && !text.trim().is_empty(),
-                "Usa una nota sin guion inicial"
+                !text.trim().starts_with('-')
+                    && !text.trim().is_empty()
+                    && text.len() <= 3000
+                    && clean(text) == text,
+                "Usa una nota de hasta 3000 bytes sin guion inicial"
             );
             let title = format!(
                 "Neo · {}",
@@ -140,8 +160,11 @@ pub async fn engram(cfg: &Config, p: &Project, action: Memory<'_>) -> Result<Str
         }
         Memory::Search(term) => {
             ensure!(
-                !term.starts_with('-') && !term.trim().is_empty(),
-                "Escribe un término sin guion inicial"
+                !term.trim().starts_with('-')
+                    && !term.trim().is_empty()
+                    && term.len() <= 512
+                    && !term.contains(char::is_control),
+                "Escribe un término de hasta 512 bytes sin guion inicial"
             );
             vec!["search".into(), term.into()]
         }
@@ -150,7 +173,7 @@ pub async fn engram(cfg: &Config, p: &Project, action: Memory<'_>) -> Result<Str
     cmd.args(args).arg("--project").arg(&p.key);
     let r = process::capture(cmd, 15, 16000).await?;
     ensure!(r.status.success(), "Engram · {}", r.summary());
-    Ok(clean(r.stdout.trim()))
+    Ok(process::plain(r.stdout.trim()))
 }
 pub async fn gga(cfg: &Config, p: &Project) -> Result<process::Capture> {
     ensure!(

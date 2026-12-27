@@ -676,3 +676,127 @@ async fn web_automatica_no_envia_datos_del_proyecto_sugeridos_por_el_modelo() {
     assert!(r.unwrap_err().is::<neocat_rs::agent::Declined>() && n == 1);
     assert!(!l.p.root.join("contacto").exists());
 }
+
+#[tokio::test]
+async fn memoria_automatica_guarda_hechos_y_reintenta_sin_copiar_contenido() {
+    let mut l = Lab::make();
+    l.cfg.gentleman.automatico = true;
+    l.cfg.gentleman.engram = true;
+    l.cfg.gentleman.bin_engram = l.fixture(
+        "engram",
+        r#"
+        case "$1" in
+          context) echo 'Recuerdo de Engram';;
+          save)
+            [ "$4" = --topic ] && [ "$5" = neo/actividad ] && [ "$8" = --project ]
+            test -f habilitado || exit 3
+            echo "$9" >> claves
+            printf '%s' "$3" > resumen;;
+          *) exit 2;;
+        esac
+    "#,
+    );
+    l.cfg.modelo.binario = l.fixture("llama", r#"
+        for arg; do file=$arg; done
+        grep -q 'Recuerdo de Engram' "$file"
+        if grep -q 'Guardado · saludo.txt' "$file"; then echo 'RESPUESTA_PRIVADA'
+        else echo '{"herramienta":"crear","argumentos":{"ruta":"saludo.txt","contenido":"CODIGO_PRIVADO"}}'
+        fi
+    "#);
+    let (r, n, j) = l.run(question("PETICION_PRIVADA", Mode::Work), true).await;
+    assert_eq!(r.unwrap(), "RESPUESTA_PRIVADA");
+    assert_eq!(n, 1);
+    assert!(j.notebook.pending && j.notebook.report().contains("saludo.txt"));
+    assert!(!l.p.root.join("resumen").exists());
+    fs::write(l.p.root.join("habilitado"), "").unwrap();
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"
+        for arg; do file=$arg; done
+        grep -q 'Actividad reciente' "$file"
+        echo 'ok'
+    "#,
+    );
+    let (r, _, _) = l.run(chat(Mode::Read), false).await;
+    r.unwrap();
+    assert!(!l.p.root.join("resumen").exists());
+    let (r, n, j) = l.run(chat(Mode::Work), false).await;
+    assert_eq!(r.unwrap(), "ok");
+    assert_eq!(n, 0);
+    assert!(!j.notebook.pending);
+    let text = fs::read_to_string(l.p.root.join("resumen")).unwrap();
+    assert!(text.contains("saludo.txt") && !text.contains("PRIVAD"));
+    l.run(chat(Mode::Work), false).await.0.unwrap();
+    assert_eq!(
+        fs::read_to_string(l.p.root.join("claves")).unwrap(),
+        format!("{}\n", l.p.key)
+    );
+    let (r, n, _) = l
+        .run(
+            Job::Command(vec!["printf".into(), "SALIDA_PRIVADA".into()]),
+            true,
+        )
+        .await;
+    r.unwrap();
+    assert_eq!(n, 1);
+    let text = fs::read_to_string(l.p.root.join("resumen")).unwrap();
+    assert!(text.contains("salida 0") && !text.contains("PRIVAD"));
+}
+
+#[tokio::test]
+async fn memoria_automatica_solo_acepta_evidencia_exitosa() {
+    let mut l = Lab::make();
+    l.cfg.gentleman.automatico = true;
+    let mut j = Journal::default();
+    j.plan("Objetivo").unwrap();
+    l.p.persist(&j).unwrap();
+    let (r, n, j) = l.run(Job::Command(vec!["false".into()]), true).await;
+    assert!(r.is_err() && n == 1);
+    assert!(j.feature.unwrap().evidence.is_empty());
+    assert!(j.notebook.report().contains("salida 1"));
+    assert!(!j.notebook.pending);
+    let (_, _, j) = l.run(Job::Command(vec!["true".into()]), false).await;
+    assert!(!j.notebook.report().contains("salida 0"));
+}
+
+#[tokio::test]
+async fn memoria_del_agente_busca_en_su_proyecto_y_pide_permiso_para_una_nota() {
+    let mut l = Lab::make();
+    l.cfg.gentleman.engram = true;
+    l.cfg.gentleman.bin_engram = l.fixture(
+        "engram",
+        r#"
+        case "$1" in
+            context) echo contexto;;
+            search) [ "$2" = teclado ] && [ "$3" = --project ];echo "$4" > clave;echo ACUERDO_F9;;
+            save) touch guardada;echo 'OK';;
+            *) exit 2;;
+        esac
+    "#,
+    );
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"
+        for arg; do file=$arg; done
+        if grep -q 'ACUERDO_F9' "$file";then echo 'Usa F9'
+        else echo '{"herramienta":"memoria_buscar","argumentos":{"texto":"teclado"}}'
+        fi
+    "#,
+    );
+    let (r, n, _) = l.run(chat(Mode::Read), false).await;
+    assert_eq!(r.unwrap(), "Usa F9");
+    assert_eq!(n, 0);
+    assert_eq!(
+        fs::read_to_string(l.p.root.join("clave")).unwrap().trim(),
+        l.p.key
+    );
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"echo '{"herramienta":"memoria_guardar","argumentos":{"texto":"Prueba"}}'"#,
+    );
+    let (r, n, _) = l.run(chat(Mode::Read), true).await;
+    assert!(r.is_err() && n == 0);
+    let (r, n, _) = l.run(chat(Mode::Work), false).await;
+    assert!(r.is_err() && n == 1);
+    assert!(!l.p.root.join("guardada").exists());
+}
