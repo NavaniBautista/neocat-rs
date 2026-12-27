@@ -1,0 +1,41 @@
+name: Pruebas de Neo
+on:
+  push:
+    branches: [main, feat/neo-automatico]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  sistema:
+    name: Neo en ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Preparar Rust
+        run: rustup update stable --no-self-update
+      - run: cargo +stable fmt --check
+      - run: cargo +stable clippy --locked --no-default-features --all-targets -- -D warnings
+      - run: cargo +stable test --locked --no-default-features --all-targets
+      - run: cargo +stable test --locked --all-targets
+      - run: cargo +stable build --locked --release
+      - name: Guardar binario
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: neo-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            target/release/neo
+            target/release/neo.exe
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verificar HTTPS y Engram con datos de prueba
+        if: github.event_name == 'push'
+        run: cargo +stable test --locked --test servicios -- --ignored --test-threads=1
