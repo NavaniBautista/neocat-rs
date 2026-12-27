@@ -289,6 +289,7 @@ pub struct Journal {
     pub changes: Vec<Change>,
     pub auto_voice: Option<bool>,
     pub internet: Option<Internet>,
+    pub dominios: std::collections::BTreeMap<String, bool>,
     pub automation: Option<crate::config::Automation>,
     pub permisos: Option<crate::access::Profile>,
     pub thinking: Option<bool>,
@@ -359,6 +360,15 @@ impl Journal {
         }
         if let Some(mode) = self.internet {
             cfg.web.modo = mode;
+        }
+        for (domain, allowed) in &self.dominios {
+            if !allowed {
+                cfg.web.dominios.retain(|entry| entry != domain);
+            } else if !cfg.web.dominios.contains(domain)
+                && crate::config::Web::check_domain(domain).is_ok()
+            {
+                cfg.web.dominios.push(domain.clone());
+            }
         }
         if let Some(flag) = self.thinking {
             cfg.modelo.pensar = flag;

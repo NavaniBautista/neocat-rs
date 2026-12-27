@@ -131,9 +131,27 @@ impl Default for Web {
     }
 }
 impl Web {
+    pub fn check_domain(domain: &str) -> Result<()> {
+        ensure!(
+            domain.len() <= 253
+                && domain.contains('.')
+                && domain.split('.').all(|s| (1..=63).contains(&s.len())
+                    && !s.starts_with('-')
+                    && !s.ends_with('-')
+                    && s.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+                && ![".local", ".localhost", ".internal", ".home.arpa"]
+                    .iter()
+                    .any(|suffix| domain.ends_with(suffix))
+                && reqwest::Url::parse(&format!("https://{domain}/"))?.domain() == Some(domain),
+            "Escribe solo el dominio público en minúsculas, por ejemplo docs.rs."
+        );
+        Ok(())
+    }
+
     pub fn report(&self) -> String {
         format!(
-            "Web · {}\n\n/internet pregunta    Pido permiso para cada consulta.\n/internet automatico  Consulto los sitios elegidos con tus palabras. Si el modelo agrega datos, te pregunto.\n/internet apagado     Desactivo la herramienta web.\n\nDominios de neo.toml\n{}\n\nEsta preferencia solo controla las lecturas web. NVIDIA, MCP y los programas que autorices tienen sus propios permisos.",
+            "Web · {}\n\n/internet pregunta    Pido permiso para cada consulta.\n/internet automatico  Consulto los sitios elegidos con tus palabras. Si el modelo agrega datos, te pregunto.\n/internet apagado     Desactivo la herramienta web.\n\n/internet permitir docs.rs\n/internet bloquear docs.rs\n\nDominios permitidos en esta carpeta\n{}\n\nEsta preferencia solo controla las lecturas web. NVIDIA, MCP y los programas que autorices tienen sus propios permisos.",
             self.modo.label(),
             self.dominios.join(", ")
         )
@@ -389,19 +407,7 @@ impl Config {
         }
         let m = &self.modelo;
         for domain in &self.web.dominios {
-            ensure!(
-                domain.contains('.')
-                    && domain.split('.').all(|s| !s.is_empty()
-                        && !s.starts_with('-')
-                        && !s.ends_with('-')
-                        && s.bytes()
-                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
-                    && !domain.ends_with(".local")
-                    && !domain.ends_with(".localhost")
-                    && reqwest::Url::parse(&format!("https://{domain}/"))?.domain()
-                        == Some(domain.as_str()),
-                "Escribe dominios completos en minúsculas en web.dominios"
-            );
+            Web::check_domain(domain)?;
         }
         ensure!(
             (1..=32).contains(&m.limite_pasos)

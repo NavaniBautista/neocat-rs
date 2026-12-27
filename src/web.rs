@@ -135,7 +135,7 @@ impl Request {
             .context("Usa un dominio de web.dominios, no una dirección IP.")?;
         ensure!(
             cfg.dominios.iter().any(|d| d == host),
-            "El dominio {host} no está en web.dominios de neo.toml."
+            "El dominio {host} está fuera de la lista. Si confías en él, usa /internet permitir {host} o neo internet permitir {host}."
         );
         url.set_fragment(None);
         ensure!(

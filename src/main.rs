@@ -89,8 +89,10 @@ enum Action {
     },
     /// Ajusta las lecturas de sitios permitidos para esta carpeta.
     Internet {
-        #[arg(value_parser=["pregunta","automatico","apagado","cambiar"])]
+        #[arg(value_parser=["pregunta","automatico","apagado","cambiar","permitir","bloquear"])]
         modo: Option<String>,
+        /// Un dominio exacto para permitir o bloquear, por ejemplo docs.rs.
+        dominio: Option<String>,
     },
     /// Elige el razonamiento local para esta carpeta.
     #[command(alias = "think")]
@@ -370,14 +372,18 @@ async fn run() -> Result<()> {
             neocat_rs::access::report(&cfg, &p)
         }
         Some(Action::Ejecutar { argv }) => cli::run(Job::Command(argv), &cfg, &p).await?,
-        Some(Action::Internet { modo }) => {
+        Some(Action::Internet { modo, dominio }) => {
             if let Some(modo) = modo {
                 let _lease = p.lock()?;
                 let mut j = p.journal()?;
                 j.preferences(&mut cfg);
-                cfg.web.modo = cfg.web.modo.select(&modo)?;
-                j.internet = Some(cfg.web.modo);
+                let input = match dominio {
+                    Some(host) => format!("{modo} {host}"),
+                    None => modo,
+                };
+                neocat_rs::access::Setting::internet(cfg.web.modo, &input)?.set(&mut j);
                 p.persist(&j)?;
+                j.preferences(&mut cfg);
             }
             cfg.web.report()
         }

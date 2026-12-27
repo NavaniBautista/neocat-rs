@@ -335,6 +335,18 @@ async fn web_pregunta_antes_de_hacer_una_consulta_y_respeta_los_dominios() {
     assert!(l.run(job(), true).await.0.is_err());
 }
 #[tokio::test]
+async fn permitir_un_dominio_requiere_la_decision_del_teclado() {
+    use neocat_rs::access::Setting;
+    let l = Lab::make();
+    let setting = Setting::internet(l.cfg.web.modo, "permitir rustdoc.ejemplo.org").unwrap();
+    let (result, prompts, j) = l.run(Job::Setting(setting.clone()), false).await;
+    assert!(result.is_err() && prompts == 1 && j.dominios.is_empty());
+    let (result, prompts, j) = l.run(Job::Setting(setting), true).await;
+    assert!(result.unwrap().contains("rustdoc.ejemplo.org"));
+    assert_eq!(prompts, 1);
+    assert_eq!(j.dominios.get("rustdoc.ejemplo.org"), Some(&true));
+}
+#[tokio::test]
 async fn una_redireccion_no_se_toma_como_documentacion() {
     let mut l = Lab::make();
     l.cfg.web.bin_curl = l.fixture("curl", r#"printf 'otra página\n302\ntext/plain'"#);

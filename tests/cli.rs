@@ -142,6 +142,47 @@ fn preferencias_locales_separadas_y_web_sin_permiso_en_tuberias() {
     assert!(String::from_utf8_lossy(&r.stderr).contains("autorización"));
 }
 #[test]
+fn dominios_por_carpeta_sin_activar_la_red_ni_alterar_otro_proyecto() {
+    let lab = Lab::new();
+    lab.ok("uno", &["internet", "apagado"]);
+    for host in [
+        "127.0.0.1",
+        "localhost",
+        "red.local",
+        "host.internal",
+        "https://docs.rs",
+        "*.ejemplo.org",
+        "ejemplo.org:8080",
+        "localhost%2eorg",
+        "uno.org dos.org",
+    ] {
+        let result = lab
+            .cmd("uno")
+            .args(["internet", "permitir", host])
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{host}");
+    }
+    let report = lab.ok("uno", &["internet", "permitir", "DEV.EJEMPLO.ORG"]);
+    assert!(report.contains("apagada") && report.contains("dev.ejemplo.org"));
+    let before = lab.ok("dos", &["internet"]);
+    assert!(!before.contains("dev.ejemplo.org"));
+    lab.ok("uno", &["internet", "bloquear", "doc.rust-lang.org"]);
+    lab.ok("uno", &["internet", "automatico"]);
+    let current = lab.ok("uno", &["internet"]);
+    assert!(current.contains("dev.ejemplo.org") && !current.contains("doc.rust-lang.org"));
+    assert_eq!(lab.ok("dos", &["internet"]), before);
+    let result = lab
+        .cmd("uno")
+        .args(["web", "https://doc.rust-lang.org/"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("internet permitir"));
+    let report = lab.ok("uno", &["internet", "permitir", "doc.rust-lang.org"]);
+    assert_eq!(report.matches("doc.rust-lang.org").count(), 1);
+}
+#[test]
 fn retomar_odd_entre_procesos_y_archivar_el_resultado() {
     let l = Lab::new();
     l.ok("uno", &["plan", "Hacer un saludo"]);

@@ -341,14 +341,14 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
                 ),
             )
             .await?;
-            sink.send(Event::Configured(setting))?;
+            sink.send(Event::Configured(setting.clone()))?;
             let mut updated = c.clone();
             let mut journal = j.clone();
             setting.set(&mut journal);
             journal.preferences(&mut updated);
             Ok(match setting {
                 Setting::Automation(_) => crate::access::automation_report(&updated, &journal),
-                Setting::Web(_) => updated.web.report(),
+                Setting::Web(_) | Setting::Domain { .. } => updated.web.report(),
                 Setting::Profile(_) => crate::access::report(&updated, p),
             })
         }

@@ -154,27 +154,50 @@ pub fn report(c: &Config, p: &Project) -> String {
     )
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Setting {
     Profile(Profile),
     Web(Internet),
+    Domain { host: String, allow: bool },
     Automation(Automation),
 }
 
 impl Setting {
-    pub fn set(self, journal: &mut Journal) {
+    pub fn internet(current: Internet, input: &str) -> Result<Self> {
+        let mut words = input.split_whitespace();
+        let action = words.next().unwrap_or("");
+        if matches!(action, "permitir" | "bloquear") {
+            let host = words.next().unwrap_or("").to_ascii_lowercase();
+            ensure!(words.next().is_none(), "Elige un solo dominio.");
+            crate::config::Web::check_domain(&host)?;
+            return Ok(Self::Domain {
+                host,
+                allow: action == "permitir",
+            });
+        }
+        Ok(Self::Web(current.select(input)?))
+    }
+
+    pub fn set(&self, journal: &mut Journal) {
         match self {
-            Self::Profile(profile) => journal.permisos = Some(profile),
-            Self::Web(mode) => journal.internet = Some(mode),
+            Self::Profile(profile) => journal.permisos = Some(*profile),
+            Self::Web(mode) => journal.internet = Some(*mode),
+            Self::Domain { host, allow } => {
+                journal.dominios.insert(host.clone(), *allow);
+            }
             Self::Automation(mode) => {
-                journal.automation = Some(mode);
+                journal.automation = Some(*mode);
                 journal.internet = None;
             }
         }
     }
 
-    pub fn details(self) -> &'static str {
+    pub fn details(&self) -> String {
         match self {
+            Self::Domain { host, allow: true } => {
+                return format!("Permitir lecturas HTTPS de {host} en esta carpeta. Con la web automática, el sitio podrá recibir tus consultas sin otra confirmación.");
+            }
+            Self::Domain { allow: false, .. } => "Bloquearé este dominio en esta carpeta.",
             Self::Automation(Automation::Activar) => {
                 "Neo podrá consultar sitios permitidos con tus palabras, preparar planes y actualizar el resumen de Engram con rutas relativas y resultados. Cada cambio de archivos y cada comando seguirá pidiendo permiso."
             }
@@ -187,7 +210,7 @@ impl Setting {
             Self::Profile(_) => {
                 "Podré proponerte acciones en esta carpeta. Cada propuesta seguirá necesitando Ctrl+Y."
             }
-        }
+        }.into()
     }
 }
 

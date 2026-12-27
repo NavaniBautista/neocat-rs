@@ -577,14 +577,17 @@ impl App {
             }
             "internet" => {
                 if !arg.is_empty() {
-                    let mode = self.cfg.web.modo.select(arg)?;
-                    if mode == crate::config::Internet::Automatico && mode != self.cfg.web.modo {
-                        self.start(Job::Setting(Setting::Web(mode)));
+                    let change = Setting::internet(self.cfg.web.modo, arg)?;
+                    if matches!(change, Setting::Domain { allow: true, .. })
+                        || matches!(change, Setting::Web(crate::config::Internet::Automatico))
+                            && self.cfg.web.modo != crate::config::Internet::Automatico
+                    {
+                        self.start(Job::Setting(change));
                         return Ok(());
                     }
-                    self.cfg.web.modo = mode;
-                    self.journal.internet = Some(self.cfg.web.modo);
+                    change.set(&mut self.journal);
                     self.persist()?;
+                    self.journal.preferences(&mut self.cfg);
                 }
                 self.panel("Consultas de internet", self.cfg.web.report());
             }
