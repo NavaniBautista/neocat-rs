@@ -174,6 +174,10 @@ async fn fetch(
             "180",
             "--max-filesize",
             "33554432",
+            "--retry",
+            "3",
+            "--retry-max-time",
+            "20",
             "--output",
         ])
         .arg(dest)

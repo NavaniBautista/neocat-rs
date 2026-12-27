@@ -13,7 +13,7 @@ $neo = Join-Path $out $exe
 function Save-NeoPackage([string]$Url, [string]$Name, [string]$LicenseHash = '') {
     $dest = Join-Path $packages $Name
     [void](New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force)
-    & $curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 5 --connect-timeout 10 --max-time 120 --max-filesize 33554432 --retry 2 --output $dest -- $Url
+    & $curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 5 --connect-timeout 10 --max-time 120 --max-filesize 33554432 --retry 5 --retry-max-time 60 --output $dest -- $Url
     if ($LASTEXITCODE -ne 0) { throw "No se pudo descargar $Name" }
     if ($LicenseHash -and (Get-FileHash -Algorithm SHA256 -LiteralPath $dest).Hash -ne $LicenseHash) {
         throw "La licencia de $Name cambió."
