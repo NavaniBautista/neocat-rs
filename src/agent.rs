@@ -1,5 +1,6 @@
 mod browse;
 use crate::{
+    access::Setting,
     config::{Config, Internet},
     gentle::{self, Memory},
     memory::Action,
@@ -66,6 +67,7 @@ pub enum Job {
         mode: Mode,
         skill: Option<String>,
     },
+    Setting(Setting),
     Undo,
     Command(Vec<String>),
     Web(String),
@@ -103,6 +105,7 @@ pub enum Event {
     Delta(String),
     Approval(Permission),
     Activity(String),
+    Configured(Setting),
     Changed(Change),
     Undone,
     Evidence(String),
@@ -209,6 +212,10 @@ impl Running {
             j.feature = self.draft.take();
         }
         match event {
+            Event::Configured(setting) => {
+                setting.set(j);
+                p.persist(j)?;
+            }
             Event::Draft(feature) if self.remember => self.draft = Some(feature.clone()),
             Event::State(m, s) => p.update(m.name(), s)?,
             Event::Approval(_) => p.update(Mood::Ask.name(), "Esperando tu decisión")?,
@@ -322,6 +329,27 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
             mode,
             skill,
         } => chat(c, p, j, &prompt, mode, skill.as_deref(), sink).await,
+        Job::Setting(setting) => {
+            sink.confirm(
+                "¿Guardo esta preferencia para la carpeta?",
+                &format!(
+                    "Carpeta · {}\n\n{}\n\nEste ajuste se conserva entre sesiones.",
+                    p.root.display(),
+                    setting.details()
+                ),
+            )
+            .await?;
+            sink.send(Event::Configured(setting))?;
+            let mut updated = c.clone();
+            let mut journal = j.clone();
+            setting.set(&mut journal);
+            journal.preferences(&mut updated);
+            Ok(match setting {
+                Setting::Automation(_) => crate::access::automation_report(&updated, &journal),
+                Setting::Web(_) => updated.web.report(),
+                Setting::Profile(_) => crate::access::report(&updated, p),
+            })
+        }
         Job::Undo => {
             let change = j
                 .changes

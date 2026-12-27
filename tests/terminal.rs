@@ -290,3 +290,23 @@ fn un_comando_muestra_el_programa_y_conserva_los_argumentos() {
     s.see("$HOME; echo hola");
     assert!(s.child.wait().unwrap().success());
 }
+
+#[test]
+fn el_pegado_no_activa_el_perfil_automatico() {
+    let mut s = Session::new(&["--sin-animacion"]);
+    s.see("Hola, soy Neo.");
+    s.send("\x1b[200~/automatico activar\x1b[201~\r");
+    s.see("Autorizar una vez");
+    s.send("\x1b[200~\x19\x1b[201~\r");
+    s.send("n");
+    s.see("No ejecuté esa propuesta.");
+    s.send("/automatico\r");
+    s.see("Web · pregunta");
+    s.send("\r");
+    s.see("Escribe una tarea");
+    s.send("/automatico activar\r");
+    s.see("Autorizar una vez");
+    s.send("\x19");
+    s.see("Web · auto");
+    s.exit();
+}

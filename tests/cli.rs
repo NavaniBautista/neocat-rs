@@ -284,3 +284,40 @@ fn permisos_explica_el_acceso_sin_crear_archivos() {
     assert!(!lab.0.join("home/datos").exists());
     assert!(fs::read_dir(lab.0.join("uno")).unwrap().next().is_none());
 }
+
+#[test]
+fn automatico_es_reversible_y_no_cambia_los_permisos() {
+    let l = Lab::new();
+    l.ok("uno", &["permisos", "lectura"]);
+    let report = l.ok("uno", &["automatico", "activar"]);
+    assert!(report.contains("Web · auto") && report.contains("Engram"));
+    assert!(l.ok("uno", &["permisos"]).contains("Perfil · lectura"));
+    assert!(l.ok("uno", &["internet"]).contains("Web · auto"));
+    assert!(l.ok("dos", &["internet"]).contains("Web · pregunta"));
+    l.ok("uno", &["internet", "apagado"]);
+    assert!(l.ok("uno", &["automatico"]).contains("Web · apagada"));
+    let report = l.ok("uno", &["automatico", "local"]);
+    assert!(report.contains("Seguimiento · activo") && report.contains("Engram · apagado"));
+    let report = l.ok("uno", &["automatico", "apagar"]);
+    assert!(report.contains("Seguimiento · apagado") && report.contains("Web · apagada"));
+}
+
+#[test]
+fn el_instalador_automatico_muestra_el_plan_y_conserva_el_toml() {
+    let l = Lab::new();
+    let plan = l.ok("uno", &["instalar", "--automatico"]);
+    assert!(plan.contains("engram") && plan.contains("automátic") && plan.contains("SHA-256"));
+    let file = l.0.join("home/neo.toml");
+    assert!(!file.exists() && !l.0.join("home/datos").exists());
+    let install = ["instalar", "--automatico", "--desde", ".", "--aplicar"];
+    let out = l.cmd("uno").args(install).output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Pendiente"));
+    assert!(l.ok("uno", &["internet"]).contains("Web · auto"));
+    let custom = "# mantener esto\n[web]\nmodo='apagado'\n";
+    fs::write(&file, custom).unwrap();
+    let out = l.cmd("uno").args(install).output().unwrap();
+    assert!(!out.status.success());
+    assert_eq!(fs::read_to_string(&file).unwrap(), custom);
+    assert!(l.ok("uno", &["internet"]).contains("Web · apagada"));
+}

@@ -230,7 +230,7 @@ pub async fn install(
     from: Option<&Path>,
 ) -> Result<String> {
     let items: &[Tool] = match group {
-        Package::Todos => &[GGA, ENGRAM, GENTLE],
+        Package::Todos => &[ENGRAM, GENTLE, GGA],
         Package::Gga => &[GGA],
         Package::Engram => &[ENGRAM],
         Package::GentleAi => &[GENTLE],
@@ -261,4 +261,74 @@ pub async fn install(
     }
     ensure!(errors.is_empty(), "{report}\n{}", errors.join("\n"));
     Ok(report.trim_end().into())
+}
+
+fn retry_marker(paths: &Paths) -> PathBuf {
+    paths
+        .state
+        .join("herramientas")
+        .join("reintentar-automatico")
+}
+
+/// A fresh config opts in to the three features. An existing file always wins,
+/// including any comments, custom program paths and explicit offline choices.
+pub async fn automatic(paths: &Paths, apply: bool, from: Option<&Path>) -> Result<String> {
+    let mut cfg = crate::config::Config::default();
+    crate::config::Automation::Activar.apply(&mut cfg);
+    let existing = paths.config.try_exists()?;
+    let plan = if existing {
+        "Conservo tus preferencias. Usa neo automatico activar para elegir el modo automático en una carpeta."
+    } else {
+        "Modo automático · planes locales, resumen de actividad en Engram y lecturas web en dominios permitidos. Cada edición y comando requiere Ctrl+Y."
+    };
+    let config = paths.install_config(apply, &cfg)?;
+    let report = format!("{plan}\n{config}");
+    let installed = install(paths, Package::Todos, apply, from).await;
+    if apply {
+        let retry = retry_marker(paths);
+        if installed.is_err() && from.is_none() && !existing {
+            private_dir(retry.parent().unwrap())?;
+            if !retry.try_exists()? {
+                crate::store::create_private(&retry, b"1")?;
+            }
+            return installed.with_context(|| format!("{report}\nEl próximo inicio interactivo local con web automática reintentará la instalación una vez."));
+        }
+        if installed.is_ok() || from.is_some() {
+            let _ = fs::remove_file(retry);
+        }
+    }
+    installed
+        .map(|summary| format!("{report}\n{summary}"))
+        .with_context(|| report)
+}
+
+/// Only retry a previously requested installation, never on a query, script,
+/// review, remote turn or demo. Atomic removal gives one launch the retry.
+pub async fn resume(paths: &Paths, cfg: &mut crate::config::Config) -> Result<()> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal()
+        || !std::io::stdout().is_terminal()
+        || cfg.modelo.motor.remote()
+        || !cfg.gentleman.automatico
+        || !cfg.gentleman.engram
+        || cfg.web.modo != crate::config::Internet::Automatico
+        || fs::remove_file(retry_marker(paths)).is_err()
+    {
+        return Ok(());
+    }
+    eprintln!("Neo · Reintento la instalación solicitada de Gentleman y verifico las descargas.");
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        install(paths, Package::Todos, true, None),
+    )
+    .await;
+    match result {
+        Ok(Ok(report)) => eprintln!("{}", crate::store::clean(&report)),
+        Ok(Err(e)) => eprintln!("Neo · {}", crate::store::clean(&format!("{e:#}"))),
+        Err(_) => eprintln!(
+            "Neo · La descarga tardó más de un minuto. Continúo con las herramientas disponibles."
+        ),
+    }
+    resolve(paths, &mut cfg.gentleman);
+    Ok(())
 }

@@ -72,6 +72,11 @@ enum Action {
     Cambios,
     /// Consulta una dirección HTTPS o busca palabras en la web.
     Web { consulta: String },
+    /// Ver actividad o elegir el seguimiento, Engram y la web de esta carpeta.
+    Automatico {
+        #[arg(value_enum)]
+        modo: Option<neocat_rs::config::Automation>,
+    },
     /// Muestra el acceso del sistema y elige un perfil para esta carpeta.
     Permisos {
         #[arg(value_enum)]
@@ -122,11 +127,14 @@ enum Action {
     Instalar {
         #[arg(long)]
         aplicar: bool,
+        /// Crea la configuración automática e instala las herramientas de Gentleman.
+        #[arg(long, conflicts_with = "gentleman")]
+        automatico: bool,
         /// Instala herramientas solo para Neo, con versiones verificadas.
         #[arg(long,value_enum,num_args=0..=1,default_missing_value="todos")]
         gentleman: Option<neocat_rs::install::Package>,
         /// Directorio de paquetes locales para instalar sin usar la red.
-        #[arg(long, requires = "gentleman")]
+        #[arg(long)]
         desde: Option<PathBuf>,
     },
     /// Muestra la actividad sin revelar la conversación.
@@ -188,13 +196,19 @@ async fn run() -> Result<()> {
     let paths = Paths::discover()?;
     if let Some(Action::Instalar {
         aplicar,
+        automatico,
         gentleman,
         desde,
     }) = args.comando
     {
-        let report = if let Some(group) = gentleman {
+        let report = if automatico {
+            neocat_rs::install::automatic(&paths, aplicar, desde.as_deref()).await?
+        } else if let Some(group) = gentleman {
             neocat_rs::install::install(&paths, group, aplicar, desde.as_deref()).await?
         } else {
+            if desde.is_some() {
+                bail!("Usa --desde con --gentleman o --automatico.");
+            }
             paths.install(aplicar)?
         };
         println!("{}", clean(&report));
@@ -213,13 +227,19 @@ async fn run() -> Result<()> {
                 | Action::Doctor { .. }
                 | Action::Internet { .. }
                 | Action::Permisos { .. }
+                | Action::Gentleman { .. }
+                | Action::Automatico { .. }
                 | Action::Pensar { .. }
         )
     ) {
         p.journal()?.preferences(&mut cfg);
     }
     let result = match args.comando {
-        None | Some(Action::Abrir) => return neocat_rs::ui::run(cfg, p, false).await,
+        None | Some(Action::Abrir) => {
+            p.journal()?.preferences(&mut cfg);
+            neocat_rs::install::resume(&paths, &mut cfg).await?;
+            return neocat_rs::ui::run(cfg, p, false).await;
+        }
         Some(Action::Demo) => return neocat_rs::ui::run(cfg, p, true).await,
         Some(Action::Tmux) => return neocat_rs::ui::tmux(&p, &cfg),
         Some(Action::Voz { accion }) => match accion {
@@ -329,6 +349,16 @@ async fn run() -> Result<()> {
         }
         Some(Action::Cambios) => cli::run(Job::Diff, &cfg, &p).await?,
         Some(Action::Web { consulta }) => cli::run(Job::Web(consulta), &cfg, &p).await?,
+        Some(Action::Automatico { modo }) => {
+            let _lease = modo.map(|_| p.lock()).transpose()?;
+            let mut j = p.journal()?;
+            if let Some(mode) = modo {
+                neocat_rs::access::Setting::Automation(mode).set(&mut j);
+                p.persist(&j)?;
+            }
+            j.preferences(&mut cfg);
+            neocat_rs::access::automation_report(&cfg, &j)
+        }
         Some(Action::Permisos { perfil }) => {
             if let Some(profile) = perfil {
                 let _lease = p.lock()?;

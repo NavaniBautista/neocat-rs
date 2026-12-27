@@ -49,6 +49,26 @@ pub enum Internet {
     Pregunta,
     Automatico,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Automation {
+    Activar,
+    Local,
+    Apagar,
+}
+
+impl Automation {
+    pub fn apply(self, c: &mut Config) {
+        c.gentleman.automatico = self != Self::Apagar;
+        c.gentleman.engram = self == Self::Activar;
+        c.web.modo = if self == Self::Activar {
+            Internet::Automatico
+        } else {
+            Internet::Apagado
+        };
+    }
+}
+
 impl Internet {
     pub fn label(self) -> &'static str {
         match self {
@@ -300,18 +320,21 @@ impl Paths {
         Ok(cfg)
     }
     pub fn install(&self, apply: bool) -> Result<String> {
+        self.install_config(apply, &Config::default())
+    }
+    pub fn install_config(&self, apply: bool, cfg: &Config) -> Result<String> {
         let file = &self.config;
         if file.try_exists()? {
             return Ok(format!("Conservo tu configuración en {}", file.display()));
         }
         if !apply {
             return Ok(format!(
-                "Crearía {} con los valores locales. Usa neo instalar --aplicar para escribirlo.",
+                "Crearía {} para tu cuenta. Usa neo instalar --aplicar para escribirlo.",
                 file.display()
             ));
         }
         crate::store::private_dir(file.parent().context("Falta la carpeta de configuración")?)?;
-        crate::store::create_private(file, toml::to_string_pretty(&Config::default())?.as_bytes())?;
+        crate::store::create_private(file, toml::to_string_pretty(cfg)?.as_bytes())?;
         Ok(format!("Configuración creada en {}", file.display()))
     }
 }

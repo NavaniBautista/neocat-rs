@@ -273,6 +273,7 @@ pub struct Journal {
     pub changes: Vec<Change>,
     pub auto_voice: Option<bool>,
     pub internet: Option<Internet>,
+    pub automation: Option<crate::config::Automation>,
     pub permisos: Option<crate::access::Profile>,
     pub thinking: Option<bool>,
     pub starts: u32,
@@ -331,6 +332,9 @@ impl Feature {
 }
 impl Journal {
     pub fn preferences(&self, cfg: &mut Config) {
+        if let Some(mode) = self.automation {
+            mode.apply(cfg);
+        }
         if let Some(profile) = self.permisos {
             cfg.permisos = profile;
         }

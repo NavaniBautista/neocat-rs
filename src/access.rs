@@ -1,5 +1,8 @@
 //! Capabilities selected by the user, separate from the operating system's rights.
-use crate::{config::Config, store::Project};
+use crate::{
+    config::{Automation, Config, Internet},
+    store::{Journal, Project},
+};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -149,6 +152,70 @@ pub fn report(c: &Config, p: &Project) -> String {
         c.permisos.label(),
         c.web.modo.label()
     )
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Setting {
+    Profile(Profile),
+    Web(Internet),
+    Automation(Automation),
+}
+
+impl Setting {
+    pub fn set(self, journal: &mut Journal) {
+        match self {
+            Self::Profile(profile) => journal.permisos = Some(profile),
+            Self::Web(mode) => journal.internet = Some(mode),
+            Self::Automation(mode) => {
+                journal.automation = Some(mode);
+                journal.internet = None;
+            }
+        }
+    }
+
+    pub fn details(self) -> &'static str {
+        match self {
+            Self::Automation(Automation::Activar) => {
+                "Neo podrá consultar sitios permitidos con tus palabras, preparar planes y actualizar el resumen de Engram con rutas relativas y resultados. Cada cambio de archivos y cada comando seguirá pidiendo permiso."
+            }
+            Self::Automation(_) => {
+                "Apagaré las consultas web y la conexión de Neo con Engram para esta carpeta."
+            }
+            Self::Web(_) => {
+                "Las consultas con tus términos podrán salir hacia los sitios permitidos sin volver a preguntar."
+            }
+            Self::Profile(_) => {
+                "Podré proponerte acciones en esta carpeta. Cada propuesta seguirá necesitando Ctrl+Y."
+            }
+        }
+    }
+}
+
+pub fn automation_report(c: &Config, j: &Journal) -> String {
+    let follow = if c.gentleman.automatico {
+        "activo"
+    } else {
+        "apagado"
+    };
+    let memory = if !c.gentleman.engram {
+        "apagado"
+    } else if crate::config::executable(&c.gentleman.bin_engram).is_none() {
+        "falta instalarlo con neo instalar --gentleman engram --aplicar"
+    } else if j.notebook.pending {
+        "resumen pendiente"
+    } else {
+        "habilitado"
+    };
+    let mut text = format!(
+        "Seguimiento · {follow}\nEngram · {memory}\nWeb · {}\nPermisos · {}\n\n/automatico activar  Planes, Engram y web automática.\n/automatico local    Planes sin Engram ni web.\n/automatico apagar   Detener las tres funciones.\n\n/internet permite ajustar la web por separado. Cada edición y comando requiere Ctrl+Y.",
+        c.web.modo.label(),
+        c.permisos.label()
+    );
+    let log = j.notebook.report();
+    if !log.is_empty() {
+        text.push_str(&format!("\n\nActividad reciente · esta carpeta\n{log}"));
+    }
+    text
 }
 
 #[cfg(all(test, target_os = "linux"))]
