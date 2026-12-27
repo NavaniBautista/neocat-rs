@@ -293,6 +293,64 @@ fn un_comando_muestra_el_programa_y_conserva_los_argumentos() {
 }
 
 #[test]
+fn la_instalacion_pendiente_solo_se_reanuda_en_la_sesion_local_autorizada() {
+    use std::os::unix::fs::PermissionsExt;
+    for (args, expected, offline) in [
+        (vec!["--sin-animacion"], "Hola, soy Neo.", false),
+        (vec!["demo"], "Practica con Neo", false),
+        (vec!["--modelo", "nvidia"], "Hola, soy Neo.", false),
+        (vec!["--sin-animacion"], "Hola, soy Neo.", true),
+    ] {
+        let should_retry = !offline && args == ["--sin-animacion"];
+        let mut s = Session::with(&args, |dir, command| {
+            let curl = dir.join("curl");
+            fs::write(&curl, "#!/bin/sh\necho intento >> \"$0.visitas\"\nexit 6\n").unwrap();
+            fs::set_permissions(&curl, fs::Permissions::from_mode(0o700)).unwrap();
+            // Only the stub can be found. These tests must never use the network.
+            command.env("PATH", dir);
+            let run = |params: &[&str]| {
+                Command::new(env!("CARGO_BIN_EXE_neo"))
+                    .args(params)
+                    .env("NEO_HOME", dir.join("config"))
+                    .env("PATH", dir)
+                    .current_dir(dir.join("proyecto"))
+                    .output()
+                    .unwrap()
+            };
+            let setup = run(&["instalar", "--automatico", "--aplicar"]);
+            assert!(!setup.status.success());
+            assert!(String::from_utf8_lossy(&setup.stderr).contains("reintentará"));
+            if offline {
+                assert!(run(&["automatico", "local"]).status.success());
+            }
+            assert!(run(&["automatico"]).status.success());
+            assert!(
+                dir.join("config/datos/herramientas/reintentar-automatico")
+                    .exists()
+            );
+            assert_eq!(
+                fs::read_to_string(dir.join("curl.visitas"))
+                    .unwrap()
+                    .lines()
+                    .count(),
+                3
+            );
+        });
+        s.see(expected);
+        assert_eq!(s.buf.contains("Reintento la instalación"), should_retry);
+        s.exit();
+        assert_eq!(
+            s.dir
+                .join("config/datos/herramientas/reintentar-automatico")
+                .exists(),
+            !should_retry
+        );
+        let attempts = fs::read_to_string(s.dir.join("curl.visitas")).unwrap();
+        assert_eq!(attempts.lines().count(), if should_retry { 6 } else { 3 });
+    }
+}
+
+#[test]
 fn el_pegado_no_activa_el_perfil_automatico() {
     let mut s = Session::new(&["--sin-animacion"]);
     s.see("Hola, soy Neo.");
