@@ -601,7 +601,25 @@ async fn chat(
     let w = Workspace::new(&p.root)?;
     let mut conversation = messages(c, p, j, prompt, mode, skill, &w)?;
     if c.modelo.motor.remote() {
-        sink.confirm("¿Envío tu consulta a NVIDIA?","Usaré la pasarela configurada. Compartiré este mensaje y los últimos turnos remotos. Pediré permiso antes de compartir datos de herramientas.").await?;
+        let source = match model::credential(c) {
+            model::Credential::Local => {
+                "Leeré el token de la pasarela en este archivo\n~/.config/nvidia/agent.env"
+            }
+            model::Credential::Environment(_) => "Usaré el token de la pasarela del entorno.",
+            model::Credential::Missing => {
+                bail!("Configura NEO_NVIDIA_TOKEN con el token de tu pasarela local.")
+            }
+        };
+        let preview = conversation
+            .iter()
+            .skip(1)
+            .map(|m| {
+                let who = if m["role"] == "user" { "Tú" } else { "Neo" };
+                format!("{who}\n{}", m["content"].as_str().unwrap_or_default())
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        sink.confirm("¿Envío tu consulta a NVIDIA?", &format!("Pasarela · {}\nModelo · {}\n{source}\nPediré permiso antes de compartir resultados de herramientas.\n\n{preview}",c.nvidia.url,c.nvidia.nombre)).await?;
     } else if c.gentleman.engram && mode != Mode::Review {
         sink.state(Mood::Read, "Recuperando contexto de Engram")?;
         match gentle::engram(c, p, Memory::Context).await {

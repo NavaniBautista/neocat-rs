@@ -177,10 +177,107 @@ pub fn client(cfg: &Config) -> Result<reqwest::Client> {
         .build()?)
 }
 
-pub fn gateway_token() -> Option<String> {
-    ["NEO_NVIDIA_TOKEN", "NEOCAT_NVIDIA_TOKEN"]
-        .iter()
-        .find_map(|name| env::var(name).ok().filter(|s| !s.trim().is_empty()))
+const STANDARD_GATEWAY: &str = "http://127.0.0.1:4000/v1";
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Credential {
+    Environment(&'static str),
+    Local,
+    Missing,
+}
+impl Credential {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Environment(_) => "token en el entorno",
+            Self::Local => "archivo local detectado, pendiente de autorización",
+            Self::Missing => "sin token",
+        }
+    }
+}
+fn token_path() -> PathBuf {
+    crate::config::home().join(".config/nvidia/agent.env")
+}
+pub fn credential(cfg: &Config) -> Credential {
+    let default = cfg.nvidia.url.trim_end_matches('/') == STANDARD_GATEWAY;
+    for key in ["NEO_NVIDIA_TOKEN", "NEOCAT_NVIDIA_TOKEN"] {
+        if (default || key == "NEO_NVIDIA_TOKEN") && env::var_os(key).is_some_and(|s| !s.is_empty())
+        {
+            return Credential::Environment(key);
+        }
+    }
+    if default
+        && cfg.nvidia.usar_archivo_local
+        && token_path().symlink_metadata().is_ok_and(|m| m.is_file())
+    {
+        Credential::Local
+    } else {
+        Credential::Missing
+    }
+}
+/// Accept a literal, never shell code. Only called after authorizing the remote turn.
+fn read_gateway_file(path: &Path) -> Result<String> {
+    use rustix::fs::{Mode, OFlags, open};
+    use std::{io::Read, os::unix::fs::MetadataExt};
+    ensure!(
+        path.is_absolute(),
+        "La ruta de la pasarela necesita un HOME absoluto."
+    );
+    let file = fs::File::from(open(
+        path,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::empty(),
+    )?);
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file()
+            && meta.nlink() == 1
+            && meta.uid() == rustix::process::getuid().as_raw()
+            && meta.mode() & 0o077 == 0
+            && meta.len() <= 65536,
+        "Revisa el propietario y los permisos de agent.env. Se requiere un archivo privado."
+    );
+    let mut text = String::new();
+    file.take(65537).read_to_string(&mut text)?;
+    ensure!(
+        text.len() <= 65536,
+        "El archivo de pasarela es demasiado grande."
+    );
+    for line in text.lines().rev() {
+        let line = line.trim();
+        let line = line.strip_prefix("export ").unwrap_or(line).trim();
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "ANTHROPIC_AUTH_TOKEN" {
+            continue;
+        }
+        let v = value.trim();
+        let token = v
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .or_else(|| v.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+            .unwrap_or(v);
+        ensure!(
+            !token.is_empty()
+                && token.len() <= 8192
+                && token
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._~+/=-".contains(c)),
+            "Se requiere un token literal. Puedes definir NEO_NVIDIA_TOKEN."
+        );
+        return Ok(token.to_owned());
+    }
+    bail!("Falta el token de la pasarela. Configura NEO_NVIDIA_TOKEN.")
+}
+fn gateway_token(cfg: &Config) -> Result<String> {
+    match credential(cfg) {
+        Credential::Environment(key) => {
+            env::var(key).context("Comprueba el token de la pasarela local.")
+        }
+        Credential::Local => read_gateway_file(&token_path()),
+        Credential::Missing => {
+            bail!("Configura NEO_NVIDIA_TOKEN con el token de tu pasarela local.")
+        }
+    }
 }
 
 pub async fn health(cfg: &Config) -> Result<()> {
@@ -211,10 +308,7 @@ async fn http(
         body["tool_choice"] = json!("auto");
     }
     if remote {
-        req = req.bearer_auth(
-            gateway_token()
-                .context("Configura NEO_NVIDIA_TOKEN con el token de tu pasarela local.")?,
-        );
+        req = req.bearer_auth(gateway_token(cfg)?);
     } else {
         body["chat_template_kwargs"] = json!({"enable_thinking":cfg.modelo.pensar});
     }
@@ -423,6 +517,36 @@ pub async fn complete(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn la_pasarela_acepta_un_literal_y_no_interpreta_el_archivo() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = env::temp_dir().join(crate::store::unique());
+        crate::store::private_dir(&dir).unwrap();
+        let file = dir.join("prueba.env");
+        create_private(
+            &file,
+            b"NVIDIA_API_KEY=ignorar\nexport ANTHROPIC_AUTH_TOKEN='prueba_123-abc='",
+        )
+        .unwrap();
+        assert_eq!(read_gateway_file(&file).unwrap(), "prueba_123-abc=");
+        let link = dir.join("link");
+        symlink(&file, &link).unwrap();
+        assert!(read_gateway_file(&link).is_err());
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(read_gateway_file(&file).is_err());
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        for data in [
+            "NVIDIA_API_KEY=privada",
+            "ANTHROPIC_AUTH_TOKEN=",
+            "ANTHROPIC_AUTH_TOKEN=$(echo privada)",
+            "ANTHROPIC_AUTH_TOKEN=\"$LLAVE\"",
+        ] {
+            fs::write(&file, data).unwrap();
+            let r = read_gateway_file(&file).unwrap_err();
+            assert!(!r.to_string().contains("privada"));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
     #[test]
     fn stream_fragmentado_y_herramientas() {
         let frames = [

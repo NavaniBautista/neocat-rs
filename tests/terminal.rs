@@ -228,3 +228,53 @@ fn permiso_por_linea_de_comandos_ignora_pegado_y_permite_rechazo() {
     s.see("Acción rechazada");
     assert!(!s.child.wait().unwrap().success());
 }
+#[test]
+#[ignore = "Requiere llama-completion y los pesos de Qwen3.6 en las rutas predeterminadas"]
+fn qwen_propone_edita_y_deshace_en_la_terminal_real() {
+    let mut s = Session::with(&["--modelo", "gguf", "--sin-animacion"], |dir, _| {
+        fs::write(dir.join("proyecto/saludo.txt"), "Buenas noches, Sol.\n").unwrap();
+    });
+    let file = s.dir.join("proyecto/saludo.txt");
+    s.see("Hola, soy Neo.");
+    s.send("\x1b[200~Usa leer para consultar saludo.txt. Después usa editar para cambiar únicamente Sol por Luna en ese archivo. No ejecutes comandos. Al guardar responde solo Listo.\x1b[201~\r");
+    s.see_for("¿Guardo este cambio?", 600);
+    s.see("Editar saludo.txt");
+    s.see("-Buenas noches, Sol.");
+    s.see("+Buenas noches, Luna.");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Buenas noches, Sol.\n");
+    s.send("\x19");
+    s.see_for("Turno terminado", 420);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Buenas noches, Luna.\n");
+    s.send("/deshacer\r");
+    s.see("¿Deshago este cambio?");
+    s.see("+Buenas noches, Sol.");
+    s.send("\x19");
+    s.see("Deshice el último cambio");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Buenas noches, Sol.\n");
+    s.exit();
+}
+#[test]
+fn nvidia_muestra_la_consulta_antes_de_abrir_el_archivo_o_la_red() {
+    let mut s = Session::with(&["--modelo", "nvidia", "--sin-animacion"], |dir, cmd| {
+        let folder = dir.join(".config/nvidia");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("agent.env"),
+            "ANTHROPIC_AUTH_TOKEN=$(echo NUNCA_IMPRIMIR)",
+        )
+        .unwrap();
+        cmd.env("HOME", dir)
+            .env_remove("NEO_NVIDIA_TOKEN")
+            .env_remove("NEOCAT_NVIDIA_TOKEN");
+    });
+    s.see("Hola, soy Neo.");
+    s.send("\x1b[200~Consulta de prueba con naranja\x1b[201~\r");
+    s.see("¿Envío tu consulta a NVIDIA?");
+    s.see("agent.env");
+    s.see("Consulta de prueba con naranja");
+    assert!(!s.buf.contains("NUNCA_IMPRIMIR"));
+    s.send("n");
+    s.see("Acción rechazada");
+    s.see("No ejecuté esa propuesta.");
+    s.exit();
+}

@@ -138,12 +138,14 @@ impl Default for Model {
 pub struct Gateway {
     pub nombre: String,
     pub url: String,
+    pub usar_archivo_local: bool,
 }
 impl Default for Gateway {
     fn default() -> Self {
         Self {
             nombre: "nvidia/nemotron-3-ultra-550b-a55b".into(),
             url: "http://127.0.0.1:4000/v1".into(),
+            usar_archivo_local: true,
         }
     }
 }

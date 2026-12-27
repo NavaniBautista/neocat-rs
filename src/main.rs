@@ -242,7 +242,7 @@ async fn run() -> Result<()> {
                 paths.config.display(),
                 ready(local),
                 ready(gguf),
-                ready(model::gateway_token().is_some()),
+                model::credential(&cfg).label(),
                 voice::info(&cfg.voz),
                 gentle::inventory(&cfg)
             );
@@ -274,6 +274,7 @@ async fn run() -> Result<()> {
             use std::io::IsTerminal;
             let mode = if solo_lectura
                 || !std::io::stdin().is_terminal()
+                || !std::io::stdout().is_terminal()
                 || !std::io::stderr().is_terminal()
             {
                 Mode::Read

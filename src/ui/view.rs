@@ -390,7 +390,7 @@ fn overlay(f: &mut Frame, a: &App, overlay: &Overlay, top: usize) {
                 Motor::Auto => "Primero el servidor. Si no responde, uso el GGUF.",
                 Motor::Gguf => "Abre Qwen con llama-completion, sin servidor.",
                 Motor::Servidor => a.cfg.modelo.url.as_str(),
-                Motor::Nvidia if model::gateway_token().is_none() => {
+                Motor::Nvidia if model::credential(&a.cfg) == model::Credential::Missing => {
                     "Falta el token de la pasarela local."
                 }
                 Motor::Nvidia => "Pediré permiso antes de compartir datos.",
