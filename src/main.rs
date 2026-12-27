@@ -206,6 +206,11 @@ async fn run() -> Result<()> {
         desde,
     }) = args.comando
     {
+        let desde = if automatico || gentleman.is_some() {
+            desde.or_else(neocat_rs::install::bundled)
+        } else {
+            desde
+        };
         let report = if automatico {
             neocat_rs::install::automatic(&paths, aplicar, desde.as_deref()).await?
         } else if let Some(group) = gentleman {

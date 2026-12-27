@@ -356,6 +356,46 @@ fn automatico_es_reversible_y_no_cambia_los_permisos() {
 }
 
 #[test]
+fn el_zip_busca_paquetes_junto_al_binario_y_respeta_desde() {
+    let l = Lab::new();
+    let project = l.0.join("uno");
+    let home = l.0.join("home");
+    let bin =
+        l.0.join("dos")
+            .join(format!("neo{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_neo"), &bin).unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(&bin)
+            .current_dir(&project)
+            .env("NEO_HOME", &home)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let args = ["instalar", "--automatico"];
+    // Never prefer paths inside the project to the trusted distribution.
+    fs::create_dir(project.join("paquetes-neo")).unwrap();
+    assert!(stdout(&invoke(&args)).contains("GitHub por HTTPS"));
+    let sibling = bin.parent().unwrap().join("paquetes-neo");
+    fs::create_dir(&sibling).unwrap();
+    assert!(stdout(&invoke(&args)).contains(sibling.to_string_lossy().as_ref()));
+    let explicit = invoke(&["instalar", "--automatico", "--desde", "mis-paquetes"]);
+    assert!(stdout(&explicit).contains("Origen · mis-paquetes"));
+    assert!(!home.join("neo.toml").exists());
+    let incomplete = invoke(&["instalar", "--automatico", "--aplicar"]);
+    assert!(!incomplete.status.success());
+    let error = String::from_utf8_lossy(&incomplete.stderr);
+    assert!(
+        error.contains("paquetes-neo") && !error.contains("Descarga fallida"),
+        "{error}"
+    );
+    assert!(
+        !home
+            .join("datos/herramientas/reintentar-automatico")
+            .exists()
+    );
+}
+#[test]
 fn el_instalador_automatico_muestra_el_plan_y_conserva_el_toml() {
     let l = Lab::new();
     let plan = l.ok("uno", &["instalar", "--automatico"]);

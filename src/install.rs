@@ -120,6 +120,13 @@ pub fn resolve(paths: &Paths, g: &mut Gentleman) {
     }
 }
 
+/// The portable ZIP has a sibling directory of original, pinned packages.
+/// Never discover packages in an unrelated project's working directory.
+pub fn bundled() -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.join("paquetes-neo");
+    dir.symlink_metadata().ok()?.is_dir().then_some(dir)
+}
+
 struct Staging(PathBuf);
 impl Drop for Staging {
     fn drop(&mut self) {
@@ -360,7 +367,7 @@ pub async fn automatic(paths: &Paths, apply: bool, from: Option<&Path>) -> Resul
             if !retry.try_exists()? {
                 crate::store::create_private(&retry, b"1")?;
             }
-            return installed.with_context(|| format!("{report}\nEl próximo inicio interactivo local con web automática reintentará la instalación una vez."));
+            return installed.with_context(|| format!("{report}\nEl próximo inicio interactivo local con web automática reintentará la instalación una vez"));
         }
         if installed.is_ok() || from.is_some() {
             let _ = fs::remove_file(retry);
@@ -386,9 +393,10 @@ pub async fn resume(paths: &Paths, cfg: &mut crate::config::Config) -> Result<()
         return Ok(());
     }
     eprintln!("Neo · Reintento la instalación solicitada de Gentleman y verifico las descargas.");
+    let source = bundled();
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        install(paths, Package::Todos, true, None),
+        install(paths, Package::Todos, true, source.as_deref()),
     )
     .await;
     match result {
