@@ -627,16 +627,13 @@ impl App {
                 );
             }
             "consulta" => self.ask(required()?.into(), Mode::Read),
-            "revisar" if arg.is_empty() => {
-                self.add(Kind::User, "Revisa mis cambios de Git.");
-                self.start(Job::ReviewGit)
+            "revisar" if arg.is_empty() || arg == "--probar" => {
+                let test = arg == "--probar";
+                self.add(Kind::User, crate::agent::review_title(test));
+                self.start(Job::ReviewGit { test })
             }
             "revisar" => self.ask(arg.into(), Mode::Review),
-            "probar" => self.start(Job::Command(vec![
-                "cargo".into(),
-                "test".into(),
-                "--locked".into(),
-            ])),
+            "probar" => self.start(Job::Command(crate::agent::test_command())),
             "gentleman" => self.panel("Herramientas de Gentleman", gentle::inventory(&self.cfg)),
             "gentle" => self.start(Job::GentleDoctor),
             "engram" => self.start(Job::EngramRead(arg.into())),

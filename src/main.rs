@@ -62,7 +62,12 @@ enum Action {
         skill: Option<String>,
     },
     /// Revisa los cambios locales de Git o una pregunta concreta, sin historial.
-    Revisar { texto: Option<String> },
+    Revisar {
+        texto: Option<String>,
+        /// Propone ejecutar cargo test --locked antes de analizar el parche.
+        #[arg(long, conflicts_with = "texto")]
+        probar: bool,
+    },
     /// Muestra los cambios rastreados por Git.
     Cambios,
     /// Consulta una dirección HTTPS o busca palabras en la web.
@@ -292,8 +297,13 @@ async fn run() -> Result<()> {
             )
             .await?
         }
-        Some(Action::Revisar { texto: None }) => cli::run(Job::ReviewGit, &cfg, &p).await?,
-        Some(Action::Revisar { texto: Some(texto) }) => {
+        Some(Action::Revisar {
+            texto: None,
+            probar,
+        }) => cli::run(Job::ReviewGit { test: probar }, &cfg, &p).await?,
+        Some(Action::Revisar {
+            texto: Some(texto), ..
+        }) => {
             cli::run(
                 Job::Chat {
                     prompt: texto,

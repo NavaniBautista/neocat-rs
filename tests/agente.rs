@@ -439,8 +439,9 @@ async fn revisar_git_usa_solo_el_proyecto_sin_guardar_el_parche() {
         if grep -Eq 'DATO_PROTEGIDO|DATO_DE_OTRO_PROYECTO|MEMORIA_DE_LA_CARPETA|OBJETIVO_PRIVADO' "$file";then exit 2;fi
         echo 'Revisado'
     "#);
-    let (result, n, j) = l.run(Job::ReviewGit, true).await;
-    assert_eq!(result.unwrap(), "Revisado");
+    let (result, n, j) = l.run(Job::ReviewGit { test: false }, true).await;
+    let report = result.unwrap();
+    assert!(report.contains("pruebas sin ejecutar") && report.ends_with("Revisado"));
     assert_eq!(n, 0);
     assert!(
         !serde_json::to_string(&j)
@@ -449,7 +450,66 @@ async fn revisar_git_usa_solo_el_proyecto_sin_guardar_el_parche() {
     );
     assert!(j.feature.unwrap().evidence.is_empty());
     l.cfg.modelo.motor = Motor::Nvidia;
-    let (result, n, _) = l.run(Job::ReviewGit, true).await;
+    let (result, n, _) = l.run(Job::ReviewGit { test: false }, true).await;
     assert!(result.is_err());
     assert_eq!(n, 0);
+}
+#[tokio::test]
+async fn revision_con_pruebas_separa_salida_real_de_la_interpretacion() {
+    let mut l = Lab::make();
+    fs::write(
+        l.p.root.join("Cargo.toml"),
+        "[package]\nname=\"resta\"\nversion=\"0.1.0\"\nedition=\"2024\"\n[lib]\npath=\"lib.rs\"\n",
+    )
+    .unwrap();
+    fs::write(
+        l.p.root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname = \"resta\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        l.p.root.join("lib.rs"),
+        "#[test] fn resta(){assert_eq!(7+2,5);}\n",
+    )
+    .unwrap();
+    for args in [&["init", "-q"][..], &["add", "lib.rs"][..]] {
+        assert!(
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&l.p.root)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"
+        for arg;do file=$arg;done
+        grep -q 'cargo test --locked' "$file"
+        if grep -q 'test result: FAILED' "$file";then echo 'Respuesta del modelo sobre el fallo'
+        else echo 'Pruebas completas'; fi
+    "#,
+    );
+    let job = || Job::ReviewGit { test: true };
+    let (r, n, _) = l.run(job(), false).await;
+    assert!(r.is_err() && n == 1 && !l.p.root.join("target").exists());
+    let (r, n, _) = l.run(job(), true).await;
+    let error = format!("{:#}", r.unwrap_err());
+    assert_eq!(n, 1);
+    assert!(
+        error.contains("Salida · 101") && error.contains("Respuesta del modelo sobre el fallo"),
+        "{error}"
+    );
+    fs::write(
+        l.p.root.join("lib.rs"),
+        "#[test] fn resta(){assert_eq!(7-2,5);}\n",
+    )
+    .unwrap();
+    let (r, n, _) = l.run(job(), true).await;
+    let report = r.unwrap();
+    assert!(
+        n == 1 && report.contains("Salida · 0") && report.contains("Pruebas completas"),
+        "{report}"
+    );
 }
