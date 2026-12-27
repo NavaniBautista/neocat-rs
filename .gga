@@ -1,0 +1,8 @@
+# Guardian Angel usa la API local compatible con Chat Completions.
+PROVIDER="lmstudio:qwen3.6"
+LMSTUDIO_HOST="http://127.0.0.1:8080/v1"
+FILE_PATTERNS="*.rs,*.toml,*.md"
+EXCLUDE_PATTERNS="Cargo.lock,docs/*.svg"
+RULES_FILE="AGENTS.md"
+STRICT_MODE="true"
+TIMEOUT="420"

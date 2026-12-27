@@ -70,6 +70,22 @@ pub struct Capture {
     pub stdout: String,
     pub stderr: String,
 }
+/// Drop SGR sequences (including resets on a line of their own) emitted by
+/// programs that ignore NO_COLOR. Keep the raw content available for protocols.
+pub fn plain(text: &str) -> String {
+    let mut parts = text.split("\x1b[");
+    let mut out = String::from(parts.next().unwrap_or_default());
+    for part in parts {
+        let tail = part.trim_start_matches(|c: char| c.is_ascii_digit() || c == ';' || c == ':');
+        if let Some(tail) = tail.strip_prefix('m') {
+            out.push_str(tail);
+        } else {
+            out.push('[');
+            out.push_str(part);
+        }
+    }
+    clean(&out)
+}
 impl Capture {
     pub fn summary(&self) -> String {
         let mut result = format!(
@@ -80,7 +96,7 @@ impl Capture {
         if !self.stderr.trim().is_empty() {
             result.push_str(&format!("\nDiagnóstico\n{}", self.stderr))
         }
-        clean(cut(&result, 24000))
+        plain(cut(&result, 24000))
     }
 }
 async fn collect(mut r: impl AsyncRead + Unpin, limit: usize) -> Result<String> {
@@ -162,6 +178,14 @@ pub async fn run(args: &[String], cwd: &Path) -> Result<Capture> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn texto_de_procesos_sin_color_ni_controles() {
+        assert_eq!(
+            plain("\x1b[1;32m✅ Listo\x1b[0m\n\x1b[0m\n"),
+            "✅ Listo\n\n"
+        );
+        assert_eq!(plain("hola\x1b[2J"), "hola[2J");
+    }
     #[tokio::test]
     async fn no_expande_argumentos() {
         let result = run(

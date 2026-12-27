@@ -153,11 +153,33 @@ pub async fn engram(cfg: &Config, p: &Project, action: Memory<'_>) -> Result<Str
     Ok(clean(r.stdout.trim()))
 }
 pub async fn gga(cfg: &Config, p: &Project) -> Result<process::Capture> {
+    ensure!(
+        !cfg.modelo.nombre.is_empty()
+            && cfg
+                .modelo
+                .nombre
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._/:+-".contains(c)),
+        "Usa un nombre de modelo sencillo para GGA."
+    );
     let mut cmd = process::command(&cfg.gentleman.bin_gga, &p.root)?;
     cmd.arg("run")
+        .arg("--no-cache")
+        .env("GGA_TIMEOUT", cfg.modelo.espera_seg.to_string())
         .env("GGA_PROVIDER", format!("lmstudio:{}", cfg.modelo.nombre))
         .env("LMSTUDIO_HOST", cfg.modelo.url.trim_end_matches('/'));
-    process::capture(cmd, cfg.modelo.espera_seg, 20000).await
+    process::capture(cmd, cfg.modelo.espera_seg + 5, 20000).await
+}
+/// The upstream CLI also exits successfully if no file matched or strict mode is off.
+pub fn gga_approved(out: &process::Capture) -> bool {
+    out.status.success()
+        && process::plain(&out.stdout)
+            .lines()
+            .rev()
+            .find(|s| !s.trim().is_empty())
+            .is_some_and(|line| {
+                matches!(line.trim(), "✅ CODE REVIEW PASSED" | "CODE REVIEW PASSED")
+            })
 }
 pub async fn doctor(cfg: &Config, p: &Project) -> Result<process::Capture> {
     let mut cmd = process::command(&cfg.gentleman.bin_gentle, &p.root)?;

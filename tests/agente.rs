@@ -239,11 +239,13 @@ async fn guardian_angel_solo_valida_el_mismo_indice() {
     l.cfg.gentleman.bin_gga = l.fixture(
         "gga",
         r#"
-        [ "$#" = 1 ]
+        [ "$#" = 2 ]
         [ "$1" = run ]
+        [ "$2" = --no-cache ]
         [ "$GGA_PROVIDER" = lmstudio:qwen3.6 ]
         [ "$LMSTUDIO_HOST" = http://127.0.0.1:8080/v1 ]
         echo 'revisión lista'
+        printf '\033[32m✅ CODE REVIEW PASSED\033[0m\n\n\033[0m\n'
     "#,
     );
     let (r, _, _) = l.run(Job::Gga, true).await;
@@ -258,7 +260,14 @@ async fn guardian_angel_solo_valida_el_mismo_indice() {
     assert!(r.unwrap().contains("revisión lista"));
     assert_eq!(n, 1);
     assert!(j.feature.unwrap().evidence[0].contains("prueba.rs"));
-    l.cfg.gentleman.bin_gga = l.fixture("gga", "echo otro > prueba.rs\ngit add prueba.rs");
+    l.cfg.gentleman.bin_gga = l.fixture("gga", "echo 'No matching files staged for commit'");
+    let (r, _, j) = l.run(Job::Gga, true).await;
+    assert!(r.unwrap_err().to_string().contains("no confirmó"));
+    assert_eq!(j.feature.unwrap().evidence.len(), 1);
+    l.cfg.gentleman.bin_gga = l.fixture(
+        "gga",
+        "echo otro > prueba.rs\ngit add prueba.rs\necho 'CODE REVIEW PASSED'",
+    );
     let (r, _, j) = l.run(Job::Gga, true).await;
     assert!(r.unwrap_err().to_string().contains("índice cambió"));
     assert_eq!(j.feature.unwrap().evidence.len(), 1);

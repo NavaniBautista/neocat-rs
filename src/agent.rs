@@ -276,17 +276,26 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
             Ok(out.summary())
         }
         Job::Gga => {
-            sink.confirm("¿Ejecuto Guardian Angel?", &format!("gga run\nRevisa los archivos preparados en Git. GGA lee .gga y AGENTS.md del proyecto. Usa solo una configuración de confianza.\nModelo solicitado · {} en {}",c.modelo.nombre,c.modelo.url)).await?;
-            sink.state(Mood::Test, "Guardian Angel")?;
             let before = staged(p).await?;
             ensure!(
                 !before.trim().is_empty(),
                 "No hay cambios preparados. Selecciona los archivos en Git antes de revisar."
             );
+            let files = before
+                .lines()
+                .filter_map(|l| l.split_once('\t').map(|(_, name)| name))
+                .collect::<Vec<_>>()
+                .join("\n");
+            sink.confirm("¿Ejecuto Guardian Angel?", &format!("gga run --no-cache\nGGA lee .gga y AGENTS.md. Usa solo una configuración de confianza.\nModelo solicitado · {} en {}\n\nArchivos preparados en Git\n{files}",c.modelo.nombre,c.modelo.url)).await?;
+            sink.state(Mood::Test, "Guardian Angel")?;
+            ensure!(
+                staged(p).await? == before,
+                "El índice cambió mientras decidías. Repite /gga."
+            );
             let out = gentle::gga(c, p).await?;
             ensure!(
-                out.status.success(),
-                "Guardian Angel no aprobó la revisión.\n{}",
+                gentle::gga_approved(&out),
+                "Guardian Angel no confirmó la aprobación. Revisa el resultado y los filtros de .gga.\n{}",
                 out.summary()
             );
             ensure!(
@@ -294,7 +303,7 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
                 "El índice cambió durante la revisión. Repite /gga sobre el nuevo estado."
             );
             sink.send(Event::Evidence(format!(
-                "gga run · salida 0\n{}",
+                "gga run --no-cache · revisión aprobada\n{}",
                 cut(&before, 2000)
             )))?;
             Ok(out.summary())
