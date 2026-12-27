@@ -941,6 +941,15 @@ async fn chat(
         && let Some(input) = crate::web::intent(prompt)
     {
         let page = browser.read(c, p, &input, sink).await?;
+        let focus = if input.to_ascii_lowercase().starts_with("github:") {
+            "La petición actual es una búsqueda de repositorios. Presenta los enlaces exactos que devolvió GitHub y resume para qué sirve cada proyecto en español. Si no hubo resultados, dilo."
+        } else {
+            "La petición actual es una consulta web. Responde con lo que encontraste y cita los enlaces pertinentes."
+        };
+        let prior = conversation[0]["content"].as_str().unwrap_or_default();
+        conversation[0]["content"] = json!(format!(
+            "{prior}\n{focus} Ya recibiste el resultado de la consulta. Respóndele a la petición actual sin retomar preguntas anteriores."
+        ));
         let call = Call {
             herramienta: "web".into(),
             argumentos: json!({"consulta": input}),

@@ -652,6 +652,8 @@ async fn busqueda_directa_en_github_y_desafio_web_sin_reenvio() {
         r#"
         for arg; do file=$arg; done
         grep -q 'MEMORIA_REAL' "$file"
+        grep -q 'enlaces exactos que devolvió GitHub' "$file"
+        grep -A 1 '^Petición actual del usuario' "$file" | grep -q 'Busca en GitHub engram'
         echo 'Es una memoria'
     "#,
     );
