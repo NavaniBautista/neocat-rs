@@ -85,6 +85,19 @@ impl Default for Web {
                 "docs.rs",
                 "crates.io",
                 "developer.mozilla.org",
+                "learn.microsoft.com",
+                "support.microsoft.com",
+                "ubuntu.com",
+                "manpages.ubuntu.com",
+                "docs.github.com",
+                "api.github.com",
+                "www.rust-lang.org",
+                "rust-lang.org",
+                "blog.rust-lang.org",
+                "go.dev",
+                "nodejs.org",
+                "en.wikipedia.org",
+                "es.wikipedia.org",
                 "github.com",
                 "raw.githubusercontent.com",
                 "hackage.haskell.org",
@@ -100,7 +113,7 @@ impl Default for Web {
 impl Web {
     pub fn report(&self) -> String {
         format!(
-            "Web · {}\n\n/internet pregunta    Pido permiso para cada consulta.\n/internet automatico  Consulto los dominios elegidos sin preguntar.\n/internet apagado     Desactivo la herramienta web.\n\nDominios de neo.toml\n{}\n\nEsta preferencia solo controla las lecturas web. NVIDIA, MCP y los programas que autorices tienen sus propios permisos.",
+            "Web · {}\n\n/internet pregunta    Pido permiso para cada consulta.\n/internet automatico  Consulto los sitios elegidos con tus palabras. Si el modelo agrega datos, te pregunto.\n/internet apagado     Desactivo la herramienta web.\n\nDominios de neo.toml\n{}\n\nEsta preferencia solo controla las lecturas web. NVIDIA, MCP y los programas que autorices tienen sus propios permisos.",
             self.modo.label(),
             self.dominios.join(", ")
         )

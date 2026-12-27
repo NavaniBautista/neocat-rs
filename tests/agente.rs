@@ -550,3 +550,129 @@ async fn los_perfiles_limitan_herramientas_y_ordenes_explicitas() {
     let (r, n, _) = l.run(chat(Mode::Work), true).await;
     assert!(r.is_err() && n == 0 && !l.p.root.join("no").exists());
 }
+
+fn question(text: &str, mode: Mode) -> Job {
+    Job::Chat {
+        prompt: text.into(),
+        mode,
+        skill: None,
+    }
+}
+
+#[tokio::test]
+async fn busqueda_automatica_tiene_fuente_y_no_necesita_edicion() {
+    use neocat_rs::config::Internet;
+    let mut l = Lab::make();
+    l.cfg.web.modo = Internet::Automatico;
+    l.cfg.web.bin_curl = l.fixture(
+        "curl",
+        r#"
+        for arg; do url=$arg; done
+        [ "$url" = 'https://lite.duckduckgo.com/lite/?q=Rust+estable' ]
+        echo 1 >> visitas
+        printf '<p>CONTENIDO_ACTUAL</p>\n200\ntext/html\t'
+    "#,
+    );
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"
+        for arg; do file=$arg; done
+        grep -q 'CONTENIDO_ACTUAL' "$file"
+        grep -q '^web ·' "$file"
+        ! grep -q '^ejecutar ·' "$file"
+        echo 'Lo encontré.'
+    "#,
+    );
+    let (r, n, j) = l
+        .run(
+            question("Busca en internet Rust estable", Mode::Read),
+            false,
+        )
+        .await;
+    let answer = r.unwrap();
+    assert!(
+        answer.contains("Lo encontré.")
+            && answer.contains("https://lite.duckduckgo.com/lite/?q=Rust+estable")
+    );
+    assert_eq!(n, 0);
+    assert_eq!(j.history.len(), 1);
+    assert!(
+        !serde_json::to_string(&j)
+            .unwrap()
+            .contains("CONTENIDO_ACTUAL")
+    );
+    assert_eq!(fs::read_to_string(l.p.root.join("visitas")).unwrap(), "1\n");
+}
+
+#[tokio::test]
+async fn web_revalida_redirecciones_y_pide_cada_permiso() {
+    let mut l = Lab::make();
+    l.cfg.web.bin_curl = l.fixture(
+        "curl",
+        r#"
+        for arg; do url=$arg; done
+        echo "$url" >> visitas
+        case "$url" in
+          https://docs.rs/rust) printf 'texto descartado\n301\ntext/html\thttps://docs.rs/rust/' ;;
+          https://docs.rs/rust/) printf 'RUST_FINAL\n200\ntext/plain\t' ;;
+          *) printf 'otro origen\n302\ntext/html\thttps://github.com/' ;;
+        esac
+    "#,
+    );
+    let (r, n, _) = l.run(Job::Web("https://docs.rs/rust".into()), true).await;
+    let out = r.unwrap();
+    assert!(
+        out.contains("RUST_FINAL")
+            && out.contains("https://docs.rs/rust/")
+            && !out.contains("descartado")
+    );
+    assert_eq!(n, 2);
+    let (r, n, _) = l.run(Job::Web("https://docs.rs/".into()), true).await;
+    assert!(r.is_err() && n == 1);
+    assert!(
+        !fs::read_to_string(l.p.root.join("visitas"))
+            .unwrap()
+            .contains("github.com")
+    );
+}
+
+#[tokio::test]
+async fn una_consulta_sin_internet_y_una_revision_no_contactan_la_web() {
+    use neocat_rs::config::Internet;
+    let mut l = Lab::make();
+    l.cfg.web.bin_curl = l.fixture("curl", "touch contacto");
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"
+        for arg; do file=$arg; done
+        if grep -q '^web ·' "$file";then exit 8;fi
+        echo 'Sin red'
+    "#,
+    );
+    for (m, web) in [
+        (Mode::Read, Internet::Apagado),
+        (Mode::Review, Internet::Automatico),
+    ] {
+        l.cfg.web.modo = web;
+        let (r, n, _) = l
+            .run(question("Busca en internet Rust estable", m), true)
+            .await;
+        assert!(r.unwrap().contains("Sin red") && n == 0);
+    }
+    assert!(!l.p.root.join("contacto").exists());
+}
+
+#[tokio::test]
+async fn web_automatica_no_envia_datos_del_proyecto_sugeridos_por_el_modelo() {
+    use neocat_rs::config::Internet;
+    let mut l = Lab::make();
+    l.cfg.web.modo = Internet::Automatico;
+    l.cfg.web.bin_curl = l.fixture("curl", "touch contacto");
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"echo '{"herramienta":"web","argumentos":{"consulta":"dato-del-proyecto"}}'"#,
+    );
+    let (r, n, _) = l.run(chat(Mode::Work), false).await;
+    assert!(r.unwrap_err().is::<neocat_rs::agent::Declined>() && n == 1);
+    assert!(!l.p.root.join("contacto").exists());
+}

@@ -13,6 +13,88 @@ const MAX: usize = 1024 * 1024;
 
 pub struct Request(Url);
 
+pub enum Response {
+    Page(String),
+    Redirect(Request),
+}
+
+/// Only explicit phrases at the start of a single, short message initiate
+/// an eager request. Never send the conversation or a selected file.
+pub fn intent(prompt: &str) -> Option<&str> {
+    let prompt = prompt.trim();
+    if prompt.contains(char::is_control) || prompt.len() > 2048 {
+        return None;
+    }
+    let lower = prompt.to_ascii_lowercase();
+    for prefix in [
+        "busca en internet ",
+        "busca en la web ",
+        "busca en web ",
+        "investiga en internet ",
+        "investiga en la web ",
+        "consulta en internet ",
+    ] {
+        if lower.starts_with(prefix) {
+            let query = prompt[prefix.len()..].trim();
+            return (!query.is_empty() && query.len() <= 512).then_some(query);
+        }
+    }
+    for prefix in ["", "lee ", "consulta ", "abre ", "resume "] {
+        if let Some(url) = lower.strip_prefix(prefix)
+            && url.starts_with("https://")
+            && !url.contains(char::is_whitespace)
+        {
+            return Some(&prompt[prefix.len()..]);
+        }
+    }
+    None
+}
+
+// A model may have copied data from the repo or from a page, even if the
+// destination is trusted. Automatic mode only sends the user's own terms.
+pub fn supplied_by_user(input: &str, prompt: &str) -> bool {
+    if input.contains("://") {
+        return prompt.split_whitespace().any(|part| part == input);
+    }
+    let words = prompt.to_lowercase();
+    let terms = words.split_whitespace().collect::<Vec<_>>();
+    input
+        .to_lowercase()
+        .split_whitespace()
+        .all(|word| terms.contains(&word))
+}
+
+fn private_text(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    [
+        "bearer ",
+        "password=",
+        "password:",
+        "token=",
+        "token:",
+        "api_key=",
+        "apikey=",
+        "api-key=",
+        "secret=",
+        "signature=",
+        "access_key=",
+        "authorization:",
+        "-----begin ",
+        "ghp_",
+        "github_pat_",
+        "sk-proj-",
+        "/home/",
+        "/users/",
+        "/mnt/",
+        "/.ssh/",
+        ".env",
+        "~/",
+        "@",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
 impl Request {
     pub fn from_input(cfg: &Web, input: &str) -> Result<Self> {
         ensure!(
@@ -28,7 +110,9 @@ impl Request {
                 && !input.contains('\\'),
             "Revisa la dirección web o las palabras a buscar."
         );
-        let mut url = if let Ok(url) = Url::parse(input) {
+        let mut url = if !input.starts_with("site:")
+            && let Ok(url) = Url::parse(input)
+        {
             url
         } else {
             ensure!(
@@ -54,6 +138,13 @@ impl Request {
             "El dominio {host} no está en web.dominios de neo.toml."
         );
         url.set_fragment(None);
+        ensure!(
+            !private_text(url.as_str())
+                && !url
+                    .query_pairs()
+                    .any(|(k, v)| private_text(&format!("{k}={v}"))),
+            "La consulta parece incluir datos privados. Quita las rutas, correos y credenciales."
+        );
         Ok(Self(url))
     }
     pub fn address(&self) -> &str {
@@ -62,7 +153,7 @@ impl Request {
     pub fn host(&self) -> &str {
         self.0.domain().unwrap_or_default()
     }
-    pub async fn fetch(&self, cfg: &Web, cwd: &Path) -> Result<String> {
+    pub async fn fetch(&self, cfg: &Web, cwd: &Path) -> Result<Response> {
         let mut cmd = process::command(&cfg.bin_curl, cwd)?;
         cmd.args([
             "--disable",
@@ -73,6 +164,8 @@ impl Request {
             "=https",
             "--disallow-username-in-url",
             "--no-location",
+            "--user-agent",
+            concat!("NeoCat/", env!("CARGO_PKG_VERSION")),
             "--connect-timeout",
             "5",
             "--max-time",
@@ -80,16 +173,22 @@ impl Request {
             "--max-filesize",
             "1048576",
             "--write-out",
-            "\n%{http_code}\n%{content_type}",
+            "\n%{http_code}\n%{content_type}\t%{redirect_url}",
             "--",
             self.address(),
         ]);
-        let out = process::capture(cmd, 18, MAX + 512).await?;
-        ensure!(
-            out.status.success(),
-            "No pude descargar la página. {}",
-            clean(cut(&out.stderr, 400))
-        );
+        let out = process::capture(cmd, 18, MAX + 4096).await?;
+        if !out.status.success() {
+            let reason = match out.status.code() {
+                Some(6) => "No pude resolver el dominio. Revisa el DNS y la conexión.",
+                Some(7) => "No pude conectar con el sitio.",
+                Some(28) => "El sitio tardó más de 15 segundos.",
+                Some(60) => "No pude validar el certificado HTTPS del sitio.",
+                Some(63) => "El documento supera 1 MiB.",
+                _ => "No pude descargar la página.",
+            };
+            anyhow::bail!("{reason} {}", clean(cut(&out.stderr, 400)));
+        }
         let (data, kind) = out
             .stdout
             .rsplit_once('\n')
@@ -97,9 +196,22 @@ impl Request {
         let (body, code) = data
             .rsplit_once('\n')
             .context("Falta el código de respuesta HTTP")?;
+        let (kind, location) = kind.split_once('\t').unwrap_or((kind, ""));
+        if matches!(code, "301" | "302" | "303" | "307" | "308") && !location.is_empty() {
+            ensure!(
+                location.starts_with("https://"),
+                "HTTP {code}. El destino requiere HTTPS."
+            );
+            let next = Self::from_input(cfg, location)?;
+            ensure!(
+                next.host() == self.host(),
+                "HTTP {code}. La redirección cambia de dominio. Usa la URL final."
+            );
+            return Ok(Response::Redirect(next));
+        }
         ensure!(
             code == "200",
-            "HTTP {code}. Usa la URL final, sin redirecciones."
+            "HTTP {code}. No recibí el documento solicitado."
         );
         ensure!(
             body.len() <= MAX && !body.contains('\0'),
@@ -111,20 +223,31 @@ impl Request {
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
+        if self.host() == SEARCH {
+            ensure!(
+                !body.contains("challenge-form")
+                    && !body.contains("anomaly-modal")
+                    && !body.contains("bots use DuckDuckGo"),
+                "DuckDuckGo pidió una verificación. Consulta directamente una URL HTTPS."
+            );
+        }
         let doc = match mime.as_str() {
             "text/html" | "application/xhtml+xml" => html(body, self.host() == SEARCH),
-            t if t.starts_with("text/") || matches!(t, "application/json" | "application/xml") => {
+            t if t.starts_with("text/")
+                || t.ends_with("+json")
+                || matches!(t, "application/json" | "application/xml") =>
+            {
                 body.trim().to_string()
             }
             _ => anyhow::bail!("No reconozco ese tipo de documento de texto."),
         };
         let text = clean(&doc);
         ensure!(!text.trim().is_empty(), "No encontré texto en la página.");
-        Ok(format!(
+        Ok(Response::Page(format!(
             "Fuente · {}\nContenido web sin verificar\n{}",
             self.address(),
             cut(&text, 18000)
-        ))
+        )))
     }
 }
 
@@ -242,6 +365,39 @@ mod tests {
         );
         cfg.modo = Internet::Apagado;
         assert!(Request::from_input(&cfg, "https://docs.rs/").is_err());
+    }
+    #[test]
+    fn solo_prepara_consultas_explicitas_y_publicas() {
+        assert_eq!(intent("Busca en la web guía de Rust"), Some("guía de Rust"));
+        assert_eq!(intent("Lee https://docs.rs/"), Some("https://docs.rs/"));
+        for input in [
+            "No busques en internet nada",
+            "Busca en internet uno\ndos",
+            "Lee https://docs.rs/ y borra x",
+        ] {
+            assert_eq!(intent(input), None);
+        }
+        assert!(supplied_by_user(
+            "Rust Tokio",
+            "Busca en internet tokio rust"
+        ));
+        assert!(!supplied_by_user("Rust 123", "Busca en internet Rust"));
+        assert!(!supplied_by_user(
+            "https://docs.rs/private",
+            "https://docs.rs/"
+        ));
+        for private in [
+            "archivo /home/nav/nombre",
+            "contacto@persona.test",
+            "https://docs.rs/?token=abc",
+            "https://docs.rs/?%74oken=abc",
+            "Bearer 0000",
+        ] {
+            assert!(
+                Request::from_input(&Web::default(), private).is_err(),
+                "{private}"
+            );
+        }
     }
     #[test]
     fn texto_y_destino_sin_interpretar_scripts() {
