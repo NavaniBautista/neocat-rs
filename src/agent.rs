@@ -153,6 +153,10 @@ impl Drop for Running {
 }
 impl Running {
     pub fn start(job: Job, cfg: &Config, p: &Project, j: &Journal) -> Self {
+        // The worker must enforce the folder's choices even when its caller
+        // only loaded the global configuration.
+        let mut cfg = cfg.clone();
+        j.preferences(&mut cfg);
         let turn = match &job {
             Job::Chat { prompt, .. } => Some((prompt.clone(), cfg.modelo.motor.remote())),
             Job::ReviewGit { test } => Some((review_title(*test).to_owned(), false)),
@@ -167,14 +171,12 @@ impl Running {
                     mode: Mode::Work,
                     ..
                 } | Job::Undo
-                    | Job::ExportOdd
                     | Job::Command(_)
                     | Job::Gga
             );
         let share = remember && cfg.gentleman.engram;
         let (tx, events) = mpsc::unbounded_channel();
         let sink = Sink(tx);
-        let cfg = cfg.clone();
         let project = p.clone();
         let mut j = j.clone();
         j.sessions.clear();

@@ -360,6 +360,7 @@ fn parar_todas_excluye_carpetas_inactivas() {
 #[tokio::test]
 async fn odd_permiso_para_exportar_y_para_copiar_a_engram() {
     let mut l = Lab::make();
+    l.cfg.gentleman.automatico = true;
     let mut j = Journal::default();
     j.plan("Salida con acentos").unwrap();
     neocat_rs::odd::handle(&mut j, "tarea Exportación | Comprueba el texto en español").unwrap();
@@ -373,6 +374,8 @@ async fn odd_permiso_para_exportar_y_para_copiar_a_engram() {
     let (r, n, mut j) = l.run(Job::ExportOdd, true).await;
     assert!(r.is_ok() && n == 1);
     assert_eq!(fs::read_to_string(&path).unwrap(), doc);
+    let (r, n, _) = l.run(Job::ExportOdd, false).await;
+    assert!(r.unwrap().contains("ya está actualizado") && n == 0);
     j.progress("Ya funciona", false).unwrap();
     l.p.persist(&j).unwrap();
     let (r, n, mut j) = l.run(Job::ExportOdd, true).await;
@@ -409,6 +412,18 @@ async fn odd_permiso_para_exportar_y_para_copiar_a_engram() {
     );
     assert_eq!(fs::read_to_string(l.p.root.join("tema")).unwrap(), topic);
     assert_eq!(fs::read_to_string(l.p.root.join("clave")).unwrap(), l.p.key);
+}
+#[tokio::test]
+async fn el_motor_respeta_el_perfil_guardado_aunque_reciba_la_configuracion_global() {
+    let l = Lab::make();
+    let j = Journal {
+        permisos: Some(neocat_rs::access::Profile::Lectura),
+        ..Default::default()
+    };
+    l.p.persist(&j).unwrap();
+    let (result, prompts, _) = l.run(Job::Command(vec!["pwd".into()]), true).await;
+    assert!(result.unwrap_err().to_string().contains("bloquea"));
+    assert_eq!(prompts, 0);
 }
 #[tokio::test]
 async fn revisar_git_usa_solo_el_proyecto_sin_guardar_el_parche() {

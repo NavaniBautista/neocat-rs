@@ -59,9 +59,7 @@ async fn permission(p: &Project, title: &str, detail: &str) -> Result<bool> {
 pub async fn run(job: Job, c: &Config, p: &Project) -> Result<String> {
     let _lock = p.lock()?;
     let mut journal = p.journal()?;
-    let mut config = c.clone();
-    journal.preferences(&mut config);
-    let mut task = Running::start(job, &config, p, &journal);
+    let mut task = Running::start(job, c, p, &journal);
     let mut interval = tokio::time::interval(Duration::from_millis(180));
     loop {
         tokio::select! {
