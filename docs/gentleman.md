@@ -6,6 +6,7 @@ Neo es un agente independiente. Su flujo de trabajo se inspira en [Organic Drive
 
 | Función | Dentro de Neo | Requisito |
 | --- | --- | --- |
+| Seguimiento por carpeta | `/automatico` y `/automatico local` | El binario de Neo |
 | Objetivo, tareas, comprobaciones y archivo | `/plan` y `/odd` | El binario de Neo |
 | Memoria por carpeta | `/recordar` y `/memoria` | El binario de Neo |
 | Skills | `/skills` y `/skill nombre` | Un directorio con `SKILL.md` |
@@ -13,6 +14,19 @@ Neo es un agente independiente. Su flujo de trabajo se inspira en [Organic Drive
 | Revisión de lo preparado en Git | `/gga` | [Guardian Angel](https://github.com/Gentleman-Programming/gentleman-guardian-angel), Git, reglas y API local |
 | Diagnóstico del ecosistema | `/gentleman` y `/gentle` | El segundo comando requiere [Gentle AI](https://github.com/Gentleman-Programming/gentle-ai) |
 | Documentación y herramientas externas | `/mcp` | Servidor MCP local por entrada y salida estándar |
+
+## Seguimiento automático
+
+Desde la carpeta del proyecto, usa `neo instalar --automatico --aplicar` para preparar las herramientas y `neo automatico activar` para activar las tres funciones en esa carpeta. El instalador conserva la configuración existente. En el chat, `/automatico` enseña los accesos, el estado de Engram y las últimas acciones. Para usar el seguimiento sin web ni Engram, elige `/automatico local`.
+
+1. **Explorar.** Neo recupera el objetivo activo, prioriza hasta ocho notas locales relacionadas con la petición y, si está activado, consulta el contexto de Engram del proyecto.
+2. **Planear.** En una tarea de edición compleja el modelo local puede proponer hasta ocho tareas con sus comprobaciones. Antes debe explorar el proyecto. Si ya hay un plan, lo conserva. Una consulta o una propuesta rechazada por sí sola nunca abre un objetivo.
+3. **Actuar.** El borrador se guarda al observar la primera edición o ejecución aprobada. Cada cambio y cada comando requieren **Ctrl+Y**. El diario distingue los archivos guardados, las ediciones deshechas y los códigos de salida.
+4. **Verificar.** Una prueba fallida queda como actividad. Solo una ejecución exitosa aporta evidencia automática. Revisa `/odd` y vincula cada tarea a la evidencia que corresponda antes de cerrar.
+
+La herramienta `planificar` depende del modelo local. Para fijar el objetivo desde el principio, usa `/plan`. El plan y el diario viven fuera de tu repositorio hasta que eliges exportar. Exportar dos veces el mismo plan conserva el documento sin añadir pasos.
+
+Si hay espacio en la terminal, el encabezado muestra **Seguimiento** o **Engram pendiente**. Pulsa ese texto o escribe `/automatico` para consultar el objetivo, el número de tareas verificadas y las acciones recientes. Este indicador queda oculto durante los turnos de NVIDIA.
 
 ## Un objetivo que puedes retomar
 
@@ -48,7 +62,7 @@ Esta adaptación deja el plan bajo tu control. No crea ramas, commits o solicitu
 
 ## Instalar solo lo que necesites
 
-Primero revisa `neo gentleman`. Si ya tienes los programas en tu `PATH` puedes usarlos. También puedes indicar rutas absolutas en `[gentleman]`. Para instalar las versiones que conoce Neo en Linux x86-64, ejecuta el primer comando para ver el plan y el segundo para aplicarlo.
+Primero revisa `neo gentleman`. Si ya tienes los programas en tu `PATH` puedes usarlos. También puedes indicar rutas absolutas en `[gentleman]`. Para instalar solo las herramientas, ejecuta el primer comando para ver el plan y el segundo para aplicarlo. En Linux y WSL2 instala las tres. En Windows nativo instala Engram. El seguimiento ODD de Neo funciona en ambos sistemas.
 
 ```sh
 neo instalar --gentleman
@@ -60,11 +74,15 @@ Para una sola herramienta, añade `gga`, `engram` o `gentle-ai` después de `--g
 
 | Programa | Fuente fijada | Material para `--desde /directorio` |
 | --- | --- | --- |
-| Engram | [v3.9.0](https://github.com/Gentleman-Programming/engram/releases/tag/v3.9.0) | `engram_3.9.0_linux_amd64.tar.gz` |
+| Engram | [v3.9.0](https://github.com/Gentleman-Programming/engram/releases/tag/v3.9.0) | `engram_3.9.0_linux_amd64.tar.gz` o `engram_3.9.0_windows_amd64.zip` |
 | Gentle AI | [v5.4.0](https://github.com/Gentleman-Programming/gentle-ai/releases/tag/v5.4.0) | `gentle-ai_5.4.0_linux_amd64.tar.gz` |
 | Guardian Angel | [v2.10.1](https://github.com/Gentleman-Programming/gentleman-guardian-angel/tree/1124c3672f082c56b033c4e23a30e95d0e8cd593) | Carpeta `guardian-2.10.1` con `LICENSE`, `bin/gga` y los tres archivos de `lib/` de esa versión |
 
-El modo de descarga utiliza `curl` por HTTPS. En ambos modos se requiere `sha256sum` y para los archivos comprimidos también `tar`. Si un paquete falla, los demás se informan por separado. Las instalaciones ya presentes se conservan. En otras arquitecturas, instala las herramientas según sus proyectos y configura los binarios correspondientes.
+En ARM64 cambia `amd64` por `arm64` en los nombres de los paquetes. El modo de descarga usa `curl` por HTTPS. La verificación requiere `sha256sum` en Linux o `certutil.exe` en Windows. Ambos sistemas usan `tar` para extraer el binario. Si un paquete falla, los demás se informan por separado. Las instalaciones ya presentes se conservan.
+
+Para usar paquetes originales que ya descargaste, abre la carpeta de tu proyecto y ejecuta `neo instalar --automatico --desde /ruta/a/paquetes --aplicar`. En PowerShell puedes usar `.\neo.exe instalar --gentleman engram --desde 'C:\Descargas' --aplicar`. El instalador verifica las mismas sumas SHA-256 con o sin conexión.
+
+Los ZIP para x86-64 incluyen estos paquetes y sus licencias en `paquetes-neo`. El instalador busca esa carpeta junto al binario. La presencia de otra carpeta con el mismo nombre en tu proyecto no altera el origen de las descargas.
 
 ## Memoria y skills
 
@@ -72,6 +90,7 @@ En `neo.toml` puedes activar Engram y elegir los directorios que ya usas. Si la 
 
 ```toml
 [gentleman]
+automatico = true
 engram = true
 bin_engram = "engram"
 bin_gga = "gga"
@@ -79,7 +98,13 @@ bin_gentle = "gentle-ai"
 skills = ["~/.agents/skills", "~/.config/neo/skills"]
 ```
 
-La [interfaz de Engram](https://github.com/Gentleman-Programming/engram/blob/main/DOCS.md) recibe la clave de la carpeta mediante `--project`. `/engram` muestra contexto y `/engram teclado` busca en ese proyecto. `/guardar Elegimos F9 para dictar` propone guardar una nota. Con Engram activo, los turnos locales habituales consultan contexto externo. Si el programa falla, Neo señala el problema y continúa con memoria local. El modo de revisión omite esa consulta.
+La [interfaz de Engram](https://github.com/Gentleman-Programming/engram/blob/main/DOCS.md) recibe la clave de la carpeta mediante `--project`. Usa `/engram` para ver el contexto, `/engram teclado` o `neo engram --buscar teclado` para buscar y `/guardar Elegimos F9 para dictar` para proponer una nota. Para usar una base existente, indica una ruta absoluta en `gentleman.datos_engram` o en [`ENGRAM_DATA_DIR`](https://github.com/Gentleman-Programming/engram#readme). La clave del TOML tiene prioridad. Engram administra su propio almacenamiento y su configuración de sincronización.
+
+Con Engram instalado y activo, el modelo local puede buscar recuerdos con `memoria_buscar` y, si tu perfil permite ediciones, proponer una nota con `memoria_guardar`. Cada nota requiere permiso. La revisión independiente y los turnos en NVIDIA omiten la memoria del proyecto. Si Engram falla, Neo continúa con las notas locales.
+
+Con el seguimiento y Engram activos, Neo actualiza el tema `neo/actividad` con la hora, las rutas relativas y los resultados de las acciones que observó. Conserva hasta doce acciones recientes. La copia automática excluye las solicitudes, el contenido de los archivos, las notas, los argumentos de los programas y su salida de texto. Los nombres de archivo pueden ser sensibles. Si prefieres conservarlos solo en tu equipo, usa `/automatico local` antes de trabajar.
+
+Si falla esa actualización, el resumen queda pendiente en el diario y Neo intenta enviarlo en el siguiente trabajo local compatible. Las acciones de un periodo sin Engram quedan fuera de la copia. `/odd engram` permite enviar el documento completo por separado y requiere tu autorización. Apagar el seguimiento o borrar una nota local conserva las copias que ya hayas hecho en Engram.
 
 Neo también descubre `.agents/skills/<nombre>/SKILL.md` y `skills/<nombre>/SKILL.md` dentro de la carpeta. En caso de nombres repetidos gana el primer directorio registrado. `/skills` muestra las rutas que se usarán. `/skill revisar-neo` selecciona las [instrucciones de revisión de este proyecto](../skills/revisar-neo/SKILL.md) para el próximo turno local. `/skill` sin nombre retira la selección. Por consola puedes usar `neo preguntar --skill revisar-neo --solo-lectura "Revisa cómo se acepta un permiso"`.
 

@@ -1,6 +1,6 @@
 # Trabajar en NeoCat
 
-Neo es un agente de terminal para Linux y WSL2 escrito en Rust. La interfaz habla español de México. El personaje, el editor, las herramientas y los permisos forman parte de este proyecto.
+Neo es un agente de terminal para Linux, WSL2 y Windows escrito en Rust. La interfaz habla español de México. El personaje, el editor, las herramientas y los permisos forman parte de este proyecto.
 
 ## Puntos de revisión
 
@@ -12,4 +12,4 @@ Neo es un agente de terminal para Linux y WSL2 escrito en Rust. La interfaz habl
 
 ## Comprobaciones
 
-Usa `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` y `cargo test --locked --all-targets` para los cambios en Rust. Prueba la compilación sin voz cuando cambies las funciones opcionales. Para regenerar las vistas usa `cargo run --locked --example galeria -- --docs`. Distingue las pruebas con dispositivos y servicios reales de las que usan muestras o procesos de prueba.
+Usa `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` y `cargo test --locked --all-targets` para los cambios en Rust. En Linux sin libclang puedes exportar `WHISPER_DONT_GENERATE_BINDINGS=1`. Windows necesita las declaraciones de su propia plataforma. Prueba la compilación sin voz cuando cambies las funciones opcionales. Para regenerar las vistas usa `cargo run --locked --example galeria -- --docs`. Distingue las pruebas con dispositivos y servicios reales de las que usan muestras o procesos de prueba.

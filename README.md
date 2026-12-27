@@ -12,11 +12,13 @@
 
 **Neo es tu gato programador.** Abre una carpeta, dile qué quieres cambiar y mira cómo sigue la tarea. Cuando necesita tu decisión, levanta la pata y te enseña la propuesta. Puedes aceptarla una vez, rechazarla o detener el turno.
 
-El agente, el editor, los permisos, el historial y el dibujo están escritos desde cero en Rust. NeoCat tiene repositorio e historial propios. Funciona sin OpenCode. El modelo predeterminado es Qwen3.6 local y el dictado en español se procesa en el equipo.
+NeoCat funciona en **Linux, WSL2 y Windows**. El agente, el editor y el dibujo están escritos en Rust. El modelo predeterminado es Qwen3.6 local y el dictado en español se procesa en tu equipo. Puedes activar el seguimiento de tareas, la memoria de Engram y las consultas web por proyecto.
 
 ## Probar a Neo
 
-Desde la raíz del repositorio en Linux o WSL2, usa Rust estable, Cargo, CMake y un compilador de C y C++. Para probar solo la interfaz basta con Rust y las herramientas de compilación del sistema.
+Para usar Neo sin compilar, abre la última [ejecución de pruebas de esta rama](https://github.com/NavaniBautista/neocat-rs/actions/workflows/pruebas.yml?query=branch%3Afeat%2Fneo-automatico), descarga `neo-Windows-X64` o `neo-Linux-X64` y extrae el ZIP completo. Incluye las herramientas verificadas y una [guía de inicio](docs/LEEME.txt). En Windows abre `Configurar-Neo.cmd` y en Linux usa `chmod +x ./neo`. Prueba la interfaz con `.\neo.exe demo` o `./neo demo`.
+
+Si tienes Rust estable y el compilador de tu sistema, también puedes probar la interfaz desde la raíz del repositorio.
 
 ```sh
 cargo run --locked --no-default-features -- demo
@@ -24,15 +26,31 @@ cargo run --locked --no-default-features -- demo
 
 Escribe «Cambia el saludo» y pulsa **Enter**. Neo ensaya una edición ficticia. Prueba **N** para rechazar o **Ctrl+Y** para aceptar. El ensayo funciona sin micrófono, pesos ni servidor. Con el editor vacío, **Ctrl+D** cierra la aplicación.
 
-Para instalar la versión con voz y abrir tu carpeta de trabajo, ejecuta lo siguiente desde el repositorio.
+Para compilar la versión con voz, sigue la [preparación de tu sistema](docs/manual.md#primera-ejecución). Si usas Linux sin libclang, ejecuta primero `export WHISPER_DONT_GENERATE_BINDINGS=1`.
 
 ```sh
 cargo install --locked --path .
-neo doctor --sin-mic
-neo -C ~/mi-proyecto
+neo --version
 ```
 
-Si ya estás en el proyecto, basta con `neo`. El [manual de instalación](docs/manual.md#preparar-el-modelo) explica cómo elegir los pesos, conectar llama.cpp y configurar el micrófono. `neo instalar` muestra la configuración prevista. Añade `--aplicar` para crearla.
+## Activar la memoria y las consultas web
+
+Entra a tu carpeta de trabajo. El primer comando te muestra lo que Neo instalaría. El segundo verifica las descargas de [Gentleman](docs/gentleman.md) y crea la configuración si hace falta. En Windows nativo instala Engram. En Linux y WSL2 incluye Gentle AI y Guardian Angel.
+
+```sh
+neo instalar --automatico
+neo instalar --automatico --aplicar
+neo automatico activar
+neo permisos
+neo doctor --sin-mic
+neo
+```
+
+La instalación conserva cualquier `neo.toml` anterior. `neo automatico activar` elige el modo para esta carpeta. Si falta un modelo, [conecta tu servidor o configura los pesos de Qwen](docs/manual.md#preparar-el-modelo). El lector web funciona por separado con `neo web https://doc.rust-lang.org/book/`.
+
+Dentro de Neo prueba «Busca en GitHub engram», «Busca en internet novedades de Rust» o «Resume https://doc.rust-lang.org/book/». Neo incluye las fuentes que pudo leer. Si un sitio falta en la lista, usa `/internet permitir ejemplo.org`. Para revisar las acciones de esta carpeta, escribe `/automatico`.
+
+**Desde Windows** puedes abrir una carpeta con `.\neo.exe -C 'C:\Proyectos\app'`. Si tu modelo ya vive en WSL, [usa tu mismo Neo de Linux desde PowerShell](docs/manual.md#windows-y-wsl2). Así conservas la memoria y el modelo que usas en Linux.
 
 ![Pantalla de bienvenida con el gato, el modelo local, el editor y los atajos](docs/inicio.svg)
 
@@ -51,6 +69,8 @@ Si ya estás en el proyecto, basta con `neo`. El [manual de instalación](docs/m
 | Dictar, cancelar o retirar un dictado intacto | **F9** o **Shift+F9** |
 | Conservar una decisión en esta carpeta | `/recordar Usamos fechas ISO` |
 | Volver al trabajo de ayer | `/plan`, `/sesiones` y `/retomar ID` |
+| Consultar la actividad y activar el seguimiento sin web ni Engram | `/automatico` y `/automatico local` |
+| Elegir el acceso por carpeta | `/permisos lectura`, `/permisos archivos` o `/permisos confirmar` |
 | Revisar los cambios de Git o hacer una pregunta independiente | `/revisar` o `/revisar Busca regresiones en src/voice.rs` |
 | Revisar un cambio de Rust junto con el resultado de las pruebas | `/revisar --probar` |
 | Controlar las lecturas web | `/internet pregunta`, `/internet apagado` o `/internet automatico` |
@@ -68,7 +88,7 @@ neo instalar --gentleman
 neo instalar --gentleman --aplicar
 ```
 
-El último comando descarga y verifica las herramientas opcionales para Neo. Engram se activa por separado. El modo local no cambia automáticamente a NVIDIA.
+El último comando solo instala las herramientas. Si ya usaste `neo instalar --automatico --aplicar`, puedes omitirlo. Para dejar de usar la web, Engram y el seguimiento en esta carpeta, escribe `/automatico apagar`. Cada edición y cada comando requieren una autorización de un solo uso. El modelo local nunca cambia a NVIDIA por su cuenta.
 
 ## El gato cuenta lo que pasa
 
