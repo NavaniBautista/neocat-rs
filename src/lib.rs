@@ -2,6 +2,7 @@ pub mod agent;
 pub mod cli;
 pub mod config;
 pub mod gentle;
+pub mod install;
 pub mod model;
 pub mod odd;
 pub mod process;

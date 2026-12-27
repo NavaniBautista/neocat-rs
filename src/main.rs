@@ -103,10 +103,16 @@ enum Action {
         #[arg(default_value = "{}")]
         argumentos: String,
     },
-    /// Muestra dónde se guardará neo.toml. Solo escribe con --aplicar.
+    /// Prepara la configuración o herramientas opcionales. Solo escribe con --aplicar.
     Instalar {
         #[arg(long)]
         aplicar: bool,
+        /// Instala herramientas solo para Neo, con versiones verificadas.
+        #[arg(long,value_enum,num_args=0..=1,default_missing_value="todos")]
+        gentleman: Option<neocat_rs::install::Package>,
+        /// Directorio de paquetes locales para instalar sin usar la red.
+        #[arg(long, requires = "gentleman")]
+        desde: Option<PathBuf>,
     },
     /// Muestra la actividad sin revelar la conversación.
     #[command(alias = "status")]
@@ -165,8 +171,18 @@ enum Voz {
 async fn run() -> Result<()> {
     let args = Cli::parse();
     let paths = Paths::discover()?;
-    if let Some(Action::Instalar { aplicar }) = args.comando {
-        println!("{}", paths.install(aplicar)?);
+    if let Some(Action::Instalar {
+        aplicar,
+        gentleman,
+        desde,
+    }) = args.comando
+    {
+        let report = if let Some(group) = gentleman {
+            neocat_rs::install::install(&paths, group, aplicar, desde.as_deref()).await?
+        } else {
+            paths.install(aplicar)?
+        };
+        println!("{}", clean(&report));
         return Ok(());
     }
     let p = Project::at(&paths, &args.dir)?;

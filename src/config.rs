@@ -271,13 +271,14 @@ impl Paths {
         })
     }
     pub fn load(&self) -> Result<Config> {
-        let cfg = match fs::read_to_string(&self.config) {
+        let mut cfg = match fs::read_to_string(&self.config) {
             Ok(s) => toml::from_str::<Config>(&s)
                 .with_context(|| format!("Revisa {}", self.config.display()))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
             Err(e) => return Err(e.into()),
         };
         cfg.validate()?;
+        crate::install::resolve(self, &mut cfg.gentleman);
         Ok(cfg)
     }
     pub fn install(&self, apply: bool) -> Result<String> {

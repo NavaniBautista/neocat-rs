@@ -159,3 +159,63 @@ fn retomar_odd_entre_procesos_y_archivar_el_resultado() {
     assert!(report.contains("[x] T1") && report.contains("El saludo muestra Hola"));
     assert!(!l.ok("dos", &["odd"]).contains("Hacer un saludo"));
 }
+#[test]
+fn instalar_gentleman_solo_con_permiso_y_con_suma_correcta() {
+    let lab = Lab::new();
+    let src = lab.0.join("uno");
+    let home = lab.0.join("home");
+    let report = lab.ok("uno", &["instalar", "--gentleman"]);
+    assert!(report.contains("engram") && report.contains("gga") && report.contains("gentle-ai"));
+    assert!(!home.join("datos").exists());
+    fs::write(
+        src.join("engram_3.9.0_linux_amd64.tar.gz"),
+        "datos alterados",
+    )
+    .unwrap();
+    let output = lab
+        .cmd("uno")
+        .args([
+            "instalar",
+            "--gentleman",
+            "engram",
+            "--desde",
+            ".",
+            "--aplicar",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    if cfg!(target_arch = "x86_64") {
+        assert!(String::from_utf8_lossy(&output.stderr).contains("SHA-256"));
+    }
+    assert!(!home.join("neo.toml").exists());
+    assert_eq!(
+        fs::read_dir(home.join("datos/herramientas"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+#[test]
+#[ignore = "NEO_PAQUETES apunta a una copia verificada de guardian-2.10.1"]
+fn instala_una_copia_local_y_la_conserva() {
+    let lab = Lab::new();
+    let mirror = std::env::var("NEO_PAQUETES").unwrap();
+    let args = [
+        "instalar",
+        "--gentleman",
+        "gga",
+        "--desde",
+        &mirror,
+        "--aplicar",
+    ];
+    assert!(lab.ok("uno", &args).contains("Instalado"));
+    assert!(lab.ok("uno", &args).contains("Conservo"));
+    assert!(lab.ok("uno", &["gentleman"]).contains("gga-2.10.1/bin/gga"));
+    let custom = lab.0.join("home/neo.toml");
+    fs::write(custom, "[gentleman]\nbin_gga='/usr/bin/true'\n").unwrap();
+    assert!(
+        lab.ok("uno", &["gentleman"])
+            .contains("GGA  ·  /usr/bin/true")
+    );
+}
