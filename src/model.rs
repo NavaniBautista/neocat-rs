@@ -204,7 +204,8 @@ pub fn credential(cfg: &Config) -> Credential {
             return Credential::Environment(key);
         }
     }
-    if default
+    if cfg!(unix)
+        && default
         && cfg.nvidia.usar_archivo_local
         && token_path().symlink_metadata().is_ok_and(|m| m.is_file())
     {
@@ -214,6 +215,7 @@ pub fn credential(cfg: &Config) -> Credential {
     }
 }
 /// Accept a literal, never shell code. Only called after authorizing the remote turn.
+#[cfg(unix)]
 fn read_gateway_file(path: &Path) -> Result<String> {
     use rustix::fs::{Mode, OFlags, open};
     use std::{io::Read, os::unix::fs::MetadataExt};
@@ -273,7 +275,10 @@ fn gateway_token(cfg: &Config) -> Result<String> {
         Credential::Environment(key) => {
             env::var(key).context("Comprueba el token de la pasarela local.")
         }
+        #[cfg(unix)]
         Credential::Local => read_gateway_file(&token_path()),
+        #[cfg(windows)]
+        Credential::Local => bail!("Configura NEO_NVIDIA_TOKEN para usar la pasarela en Windows."),
         Credential::Missing => {
             bail!("Configura NEO_NVIDIA_TOKEN con el token de tu pasarela local.")
         }
@@ -517,6 +522,7 @@ pub async fn complete(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     #[test]
     fn la_pasarela_acepta_un_literal_y_no_interpreta_el_archivo() {
         use std::os::unix::fs::{PermissionsExt, symlink};

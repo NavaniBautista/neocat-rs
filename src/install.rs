@@ -6,12 +6,15 @@ use crate::{
     store::{private_dir, unique},
 };
 use anyhow::{Context, Result, ensure};
+#[cfg(unix)]
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::{
-    fs::{self, DirBuilder, Permissions},
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    fs::{self, DirBuilder},
     path::{Path, PathBuf},
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
 pub enum Package {
@@ -70,8 +73,37 @@ impl Tool {
             .join("herramientas")
             .join(format!("{}-{}", self.name, self.version))
     }
+    fn binary(&self) -> String {
+        format!("{}{}", self.name, std::env::consts::EXE_SUFFIX)
+    }
     fn program(&self, paths: &Paths) -> PathBuf {
-        self.folder(paths).join("bin").join(self.name)
+        self.folder(paths).join("bin").join(self.binary())
+    }
+    fn artifact(&self, linux_x64: &'static str) -> Result<(String, &'static str)> {
+        let (suffix, hash) = match (std::env::consts::OS, std::env::consts::ARCH, self.name) {
+            ("linux", "x86_64", _) => ("linux_amd64.tar.gz", linux_x64),
+            ("linux", "aarch64", "engram") => (
+                "linux_arm64.tar.gz",
+                "dd22b881e94f06285081b69ee9ea4d9f3a4655d23353b3879de614cbf1b2c68a",
+            ),
+            ("linux", "aarch64", "gentle-ai") => (
+                "linux_arm64.tar.gz",
+                "6adfd3f4e85d880389df70f5ec230519d222f5bde8d94947890f523264f81a58",
+            ),
+            ("windows", "x86_64", "engram") => (
+                "windows_amd64.zip",
+                "0501c0cb652da3db99ce29ca4064651641e1b8e58473f7aaab95bdf1bcad9765",
+            ),
+            ("windows", "aarch64", "engram") => (
+                "windows_arm64.zip",
+                "71b8eaa68209bb8023eb363833645e6a8acd1bbde0571f77971cffd2d151af2d",
+            ),
+            _ => anyhow::bail!(
+                "No hay paquete fijado de {} para este sistema. Puedes indicar una ruta en neo.toml.",
+                self.name
+            ),
+        };
+        Ok((format!("{}_{}_{suffix}", self.name, self.version), hash))
     }
 }
 pub fn resolve(paths: &Paths, g: &mut Gentleman) {
@@ -147,12 +179,26 @@ async fn fetch(
             result.summary()
         );
     }
+    let name = dest.file_name().context("Falta el nombre de la descarga")?;
+    #[cfg(unix)]
     let mut sha = process::command(Path::new("sha256sum"), parent)?;
-    sha.arg("--")
-        .arg(dest.file_name().context("Falta el nombre de la descarga")?);
-    let result = process::capture(sha, 30, 512).await?;
+    #[cfg(unix)]
+    sha.arg("--").arg(name);
+    #[cfg(windows)]
+    let mut sha = process::command(Path::new("certutil.exe"), parent)?;
+    #[cfg(windows)]
+    sha.arg("-hashfile").arg(name).arg("SHA256");
+    let result = process::capture(sha, 30, 2048).await?;
+    let matches = if cfg!(windows) {
+        result
+            .stdout
+            .lines()
+            .any(|line| line.trim().replace(' ', "").eq_ignore_ascii_case(digest))
+    } else {
+        result.stdout.split_whitespace().next() == Some(digest)
+    };
     ensure!(
-        result.status.success() && result.stdout.split_whitespace().next() == Some(digest),
+        result.status.success() && matches,
         "La suma SHA-256 de {relative} no coincide. Descarté la descarga."
     );
     Ok(())
@@ -164,24 +210,26 @@ async fn install_one(paths: &Paths, tool: &Tool, from: Option<&Path>) -> Result<
         .context("Falta la carpeta de herramientas")?;
     private_dir(parent)?;
     let tmp = parent.join(format!(".preparando-{}", unique()));
-    DirBuilder::new().mode(0o700).create(&tmp)?;
+    let mut builder = DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(&tmp)?;
     let work = Staging(tmp);
     let bin = work.0.join("bin");
     private_dir(&bin)?;
     let name = tool.name;
     let v = tool.version;
     if let Some(hash) = tool.archive {
-        ensure!(
-            cfg!(all(target_os = "linux", target_arch = "x86_64")),
-            "El instalador de {name} requiere Linux x86-64. Puedes indicar un ejecutable propio en neo.toml."
-        );
-        let file = format!("{name}_{v}_linux_amd64.tar.gz");
+        let (file, hash) = tool.artifact(hash)?;
         let url = format!(
             "https://github.com/Gentleman-Programming/{name}/releases/download/v{v}/{file}"
         );
-        let archive = work.0.join("descarga.tar.gz");
+        let archive = work.0.join(&file);
         fetch(from, &file, &url, &archive, hash).await?;
         let mut tar = process::command(Path::new("tar"), &bin)?;
+        #[cfg(windows)]
+        tar.arg("-xf").arg(&archive).arg(tool.binary());
+        #[cfg(unix)]
         tar.args([
             "--extract",
             "--gzip",
@@ -214,13 +262,24 @@ async fn install_one(paths: &Paths, tool: &Tool, from: Option<&Path>) -> Result<
             .await?;
         }
     }
-    let program = bin.join(name);
+    let program = bin.join(tool.binary());
     ensure!(
         program.symlink_metadata()?.is_file(),
         "Falta el ejecutable {name}"
     );
-    fs::set_permissions(program, Permissions::from_mode(0o700))?;
-    renameat_with(CWD, &work.0, CWD, &target, RenameFlags::NOREPLACE)?;
+    #[cfg(unix)]
+    {
+        fs::set_permissions(program, fs::Permissions::from_mode(0o700))?;
+        renameat_with(CWD, &work.0, CWD, &target, RenameFlags::NOREPLACE)?;
+    }
+    #[cfg(windows)]
+    {
+        ensure!(
+            !target.try_exists()?,
+            "La carpeta de instalación ya existe."
+        );
+        fs::rename(&work.0, &target)?;
+    }
     Ok(())
 }
 pub async fn install(
@@ -230,12 +289,19 @@ pub async fn install(
     from: Option<&Path>,
 ) -> Result<String> {
     let items: &[Tool] = match group {
+        Package::Todos if cfg!(windows) => &[ENGRAM],
         Package::Todos => &[ENGRAM, GENTLE, GGA],
+        Package::GentleAi | Package::Gga if cfg!(windows) => anyhow::bail!(
+            "Esta versión de Gentle AI y GGA requiere Linux o WSL. En Windows puedes instalar Engram."
+        ),
         Package::Gga => &[GGA],
         Package::Engram => &[ENGRAM],
         Package::GentleAi => &[GENTLE],
     };
     let mut report = String::new();
+    if cfg!(windows) && matches!(group, Package::Todos) {
+        report.push_str("Windows · Instalo Engram. Gentle AI y GGA están disponibles desde WSL.\n");
+    }
     let mut errors = Vec::new();
     for tool in items {
         let destination = tool.program(paths);
@@ -281,7 +347,10 @@ pub async fn automatic(paths: &Paths, apply: bool, from: Option<&Path>) -> Resul
     } else {
         "Modo automático · planes locales, resumen de actividad en Engram y lecturas web en dominios permitidos. Cada edición y comando requiere Ctrl+Y."
     };
-    let config = paths.install_config(apply, &cfg)?;
+    let config = paths.install_config(apply, &cfg)?.replace(
+        "neo instalar --aplicar",
+        "neo instalar --automatico --aplicar",
+    );
     let report = format!("{plan}\n{config}");
     let installed = install(paths, Package::Todos, apply, from).await;
     if apply {

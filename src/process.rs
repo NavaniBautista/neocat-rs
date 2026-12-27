@@ -3,6 +3,7 @@ use crate::{
     store::{clean, cut},
 };
 use anyhow::{Context, Result, ensure};
+#[cfg(unix)]
 use rustix::process::{Pid, Signal, kill_process_group};
 use std::{
     env,
@@ -27,8 +28,30 @@ pub fn command(program: &Path, cwd: &Path) -> Result<Command> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
         .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    #[cfg(windows)]
+    for name in [
+        "SystemRoot",
+        "USERPROFILE",
+        "USERNAME",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "TEMP",
+        "TMP",
+        "COMSPEC",
+        "PATHEXT",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramData",
+        "HOMEDRIVE",
+        "HOMEPATH",
+    ] {
+        if let Some(value) = env::var_os(name) {
+            cmd.env(name, value);
+        }
+    }
     for name in [
         "HOME",
         "USER",
@@ -62,6 +85,7 @@ pub fn command(program: &Path, cwd: &Path) -> Result<Command> {
     Ok(cmd)
 }
 pub struct Group(pub Child);
+#[cfg(unix)]
 impl Drop for Group {
     fn drop(&mut self) {
         if let Some(pid) = self
@@ -199,6 +223,7 @@ mod tests {
         );
         assert_eq!(plain("hola\x1b[2J"), "hola[2J");
     }
+    #[cfg(unix)]
     #[tokio::test]
     async fn no_expande_argumentos() {
         let result = run(
@@ -209,6 +234,7 @@ mod tests {
         .unwrap();
         assert_eq!(result.stdout, "$HOME; sin shell");
     }
+    #[cfg(unix)]
     #[tokio::test]
     async fn tiempo_y_salida_acotados() {
         let mut c = command(Path::new("sleep"), Path::new("/tmp")).unwrap();

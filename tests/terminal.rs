@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! Run the real interactive binary inside a Linux pseudo-terminal.
 use neocat_rs::store::unique;
 use rustix::{

@@ -165,10 +165,17 @@ fn instalar_gentleman_solo_con_permiso_y_con_suma_correcta() {
     let src = lab.0.join("uno");
     let home = lab.0.join("home");
     let report = lab.ok("uno", &["instalar", "--gentleman"]);
-    assert!(report.contains("engram") && report.contains("gga") && report.contains("gentle-ai"));
+    assert!(report.contains("engram"));
+    if cfg!(unix) {
+        assert!(report.contains("gga") && report.contains("gentle-ai"));
+    }
     assert!(!home.join("datos").exists());
     fs::write(
-        src.join("engram_3.9.0_linux_amd64.tar.gz"),
+        src.join(if cfg!(windows) {
+            "engram_3.9.0_windows_amd64.zip"
+        } else {
+            "engram_3.9.0_linux_amd64.tar.gz"
+        }),
         "datos alterados",
     )
     .unwrap();
@@ -196,6 +203,7 @@ fn instalar_gentleman_solo_con_permiso_y_con_suma_correcta() {
         0
     );
 }
+#[cfg(unix)]
 #[test]
 #[ignore = "NEO_PAQUETES apunta a una copia verificada de guardian-2.10.1"]
 fn instala_una_copia_local_y_la_conserva() {
@@ -219,6 +227,7 @@ fn instala_una_copia_local_y_la_conserva() {
             .contains("GGA  ·  /usr/bin/true")
     );
 }
+#[cfg(unix)]
 #[test]
 fn tmux_transmite_ruta_y_preferencias_sin_construir_una_linea_shell() {
     use std::os::unix::fs::PermissionsExt;

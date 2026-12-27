@@ -103,6 +103,39 @@ pub async fn hints(p: &Project) -> String {
 }
 
 type Sender = mpsc::UnboundedSender<Sound>;
+fn dshow_name(list: &str) -> Option<&str> {
+    list.lines().find_map(|line| {
+        let (_, right) = line.split_once('"')?;
+        let (name, kind) = right.split_once('"')?;
+        (!name.trim().is_empty() && kind.trim_start().starts_with("(audio)")).then_some(name)
+    })
+}
+
+// FFmpeg prints the DirectShow device inventory to stderr, then exits with
+// an error for the dummy input. This is only run during explicit capture.
+async fn dshow_input(source: &str, p: &Project) -> Result<String> {
+    if source != "default" {
+        return Ok(format!(
+            "audio={}",
+            source.strip_prefix("audio=").unwrap_or(source)
+        ));
+    }
+    let mut probe = process::command(Path::new("ffmpeg"), &p.root)?;
+    probe.args([
+        "-nostdin",
+        "-hide_banner",
+        "-list_devices",
+        "true",
+        "-f",
+        "dshow",
+        "-i",
+        "dummy",
+    ]);
+    let out = process::capture(probe, 6, 12000).await?;
+    let device = dshow_name(&out.stderr).context("No encontré una entrada de audio. Revisa el permiso de micrófono en Windows o indica voz.fuente.")?;
+    Ok(format!("audio={device}"))
+}
+
 async fn record(
     v: &Voice,
     p: &Project,
@@ -112,10 +145,17 @@ async fn record(
     let order = match v.backend.as_str() {
         "pulse" => vec!["pulse"],
         "alsa" => vec!["alsa"],
+        "dshow" => vec!["dshow"],
+        _ if cfg!(windows) => vec!["dshow"],
         _ => vec!["pulse", "alsa"],
     };
     let mut errors = vec![];
     for backend in order {
+        let source = if backend == "dshow" {
+            dshow_input(&v.fuente, p).await?
+        } else {
+            v.fuente.clone()
+        };
         let mut cmd = process::command(Path::new("ffmpeg"), &p.root)?;
         cmd.args([
             "-nostdin",
@@ -126,7 +166,7 @@ async fn record(
             "-ac",
             &v.canales.to_string(),
             "-i",
-            &v.fuente,
+            &source,
             "-af",
             &format!("pan=mono|c0=c{}", v.canal - 1),
             "-ar",
@@ -224,7 +264,7 @@ async fn record(
         }
     }
     bail!(
-        "No pude abrir el micrófono con {}. Revisa la fuente de audio y WSLg.",
+        "No pude abrir el micrófono con {}. Revisa la fuente de audio y el permiso de micrófono del sistema.",
         errors.join(" ni ")
     )
 }
@@ -355,6 +395,15 @@ pub fn may_send(text: &str, enabled: bool, empty: bool, local: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn directshow_elige_audio_y_no_el_nombre_alternativo_o_la_camara() {
+        let list = r#"[dshow @ 1] "Cámara" (video)
+[dshow @ 1]   Alternative name "@device_123"
+[dshow @ 1] "Micrófono (USB)" (audio)
+[dshow @ 1] "Entrada de línea" (audio)"#;
+        assert_eq!(dshow_name(list), Some("Micrófono (USB)"));
+        assert_eq!(dshow_name("sin dispositivos"), None);
+    }
     #[test]
     fn solo_dictado_normal() {
         for s in [

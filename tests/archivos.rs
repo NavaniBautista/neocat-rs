@@ -1,5 +1,7 @@
 use neocat_rs::workspace::{Proposal, Workspace};
-use std::{fs, os::unix::fs::symlink, path::PathBuf};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+use std::{fs, path::PathBuf};
 struct Tmp(PathBuf);
 impl Tmp {
     fn new() -> Self {
@@ -33,8 +35,14 @@ fn solo_proyecto_sin_secretos_ni_enlaces() {
         fs::write(d.0.join(p), "secreto").unwrap();
         assert!(w.read(p).is_err(), "{p}");
     }
-    symlink("a.rs", d.0.join("link")).unwrap();
-    symlink("/tmp", d.0.join("outside")).unwrap();
+    #[cfg(unix)]
+    {
+        symlink("a.rs", d.0.join("link")).unwrap();
+        symlink("/tmp", d.0.join("outside")).unwrap();
+    }
+    fs::hard_link(d.0.join("a.rs"), d.0.join("doble.rs")).unwrap();
+    assert!(w.read("doble.rs").is_err());
+    fs::remove_file(d.0.join("doble.rs")).unwrap();
     for p in [
         "link",
         "outside/test",
@@ -78,6 +86,7 @@ fn deshacer_es_otra_propuesta() {
     w.apply(&Proposal::undo(&c)).unwrap();
     assert!(!d.0.join("b.txt").exists());
 }
+#[cfg(unix)]
 #[test]
 fn no_se_puede_desviar_una_escritura() {
     let d = Tmp::new();
@@ -88,4 +97,45 @@ fn no_se_puede_desviar_una_escritura() {
     symlink("otro", d.0.join("src")).unwrap();
     assert!(w.apply(&p).is_err());
     assert!(!d.0.join("otro/test").exists());
+}
+
+#[test]
+fn editar_y_deshacer_con_acentos_espacios_y_final_windows() {
+    let d = Tmp::new();
+    let w = d.ws();
+    let name = "mi carpeta/versión ñ.txt";
+    let created = w
+        .apply(&w.create(name, "Sol\r\nLuna\r\n").unwrap())
+        .unwrap();
+    let edit = w.apply(&w.edit(name, "Sol", "Maíz").unwrap()).unwrap();
+    assert_eq!(w.read(name).unwrap(), "Maíz\r\nLuna\r\n");
+    assert!(w.search("Maíz").unwrap().contains("versión ñ.txt"));
+    w.apply(&Proposal::undo(&edit)).unwrap();
+    w.apply(&Proposal::undo(&created)).unwrap();
+    assert!(!d.0.join(name).exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn las_rutas_de_herramientas_no_admiten_unidades_uniones_ni_flujos() {
+    let d = Tmp::new();
+    let w = d.ws();
+    for p in [
+        r"C:\Windows\win.ini",
+        r"..\a.rs",
+        r"\\host\docs\nota",
+        r"a.rs:privado",
+        "NUL",
+        "file.",
+    ] {
+        assert!(w.read(p).is_err() && w.create(p, "no").is_err());
+    }
+    let dir = d.0.join("src");
+    fs::create_dir(&dir).unwrap();
+    let proposal = w.create("src/prueba", "no").unwrap();
+    fs::rename(&dir, d.0.join("actual")).unwrap();
+    if std::os::windows::fs::symlink_dir(d.0.join("actual"), &dir).is_ok() {
+        assert!(w.apply(&proposal).is_err());
+        assert!(!d.0.join("actual/prueba").exists());
+    }
 }

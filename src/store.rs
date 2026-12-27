@@ -4,14 +4,13 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Write},
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{DirBuilderExt, OpenOptionsExt},
-    },
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
 pub fn seconds() -> u64 {
     SystemTime::now()
@@ -41,10 +40,18 @@ pub fn clean(text: &str) -> String {
         .collect()
 }
 pub fn private_dir(p: &Path) -> Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(p)?;
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.recursive(true).create(p)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        ensure!(
+            p.symlink_metadata()?.file_attributes() & 0x400 == 0,
+            "Usa una carpeta de datos sin uniones de Windows."
+        );
+    }
     ensure!(
         p.symlink_metadata()?.is_dir(),
         "Se esperaba un directorio real en {}",
@@ -53,11 +60,10 @@ pub fn private_dir(p: &Path) -> Result<()> {
     Ok(())
 }
 pub fn create_private(p: &Path, bytes: &[u8]) -> Result<()> {
-    let mut f = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(p)?;
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut f = options.create_new(true).write(true).open(p)?;
     f.write_all(bytes)?;
     f.sync_all()?;
     Ok(())
@@ -69,6 +75,7 @@ pub fn save(p: &Path, x: &impl Serialize) -> Result<()> {
     let result = (|| {
         create_private(&tmp, &serde_json::to_vec(x)?)?;
         fs::rename(&tmp, p)?;
+        #[cfg(unix)]
         File::open(parent)?.sync_all()?;
         Ok(())
     })();
@@ -93,7 +100,7 @@ fn load<T: DeserializeOwned + Default>(p: &Path) -> Result<T> {
 /// Stable project key. Keep the original path as well, to detect collisions.
 fn key(p: &Path) -> String {
     let mut n = 14695981039346656037u64;
-    for b in p.as_os_str().as_bytes() {
+    for b in p.as_os_str().as_encoded_bytes() {
         n = (n ^ u64::from(*b)).wrapping_mul(1099511628211);
     }
     format!("neo-{n:016x}")
@@ -119,7 +126,7 @@ impl Project {
             let path = fs::read(state.join("raiz"));
             match path {
                 Ok(b) => ensure!(
-                    b == root.as_os_str().as_bytes(),
+                    b == root.as_os_str().as_encoded_bytes(),
                     "La clave de esta carpeta ya está en uso"
                 ),
                 Err(e) if e.kind() == ErrorKind::NotFound => {}
@@ -135,12 +142,14 @@ impl Project {
     }
     pub fn lock(&self) -> Result<Lease> {
         private_dir(&self.state)?;
-        let f = OpenOptions::new()
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        options.mode(0o600);
+        let f = options
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .mode(0o600)
             .open(self.state.join("lock"))?;
         f.try_lock().map_err(|_| {
             anyhow::anyhow!(
@@ -149,10 +158,10 @@ impl Project {
         })?;
         let path = self.state.join("raiz");
         if !path.try_exists()? {
-            create_private(&path, self.root.as_os_str().as_bytes())?;
+            create_private(&path, self.root.as_os_str().as_encoded_bytes())?;
         }
         ensure!(
-            fs::read(&path)? == self.root.as_os_str().as_bytes(),
+            fs::read(&path)? == self.root.as_os_str().as_encoded_bytes(),
             "El proyecto guardado ya tiene otra raíz"
         );
         let _ = fs::remove_file(self.state.join("parar"));
@@ -209,6 +218,7 @@ impl Project {
         Ok(true)
     }
     pub fn stop_all(paths: &Paths) -> Result<usize> {
+        #[cfg(unix)]
         use std::os::unix::ffi::OsStringExt;
         let base = paths.state.join("proyectos");
         if !base.try_exists()? {
@@ -223,7 +233,13 @@ impl Project {
             let Ok(bytes) = fs::read(entry.path().join("raiz")) else {
                 continue;
             };
+            #[cfg(unix)]
             let root = PathBuf::from(std::ffi::OsString::from_vec(bytes));
+            #[cfg(windows)]
+            let root = match String::from_utf8(bytes) {
+                Ok(path) => PathBuf::from(path),
+                Err(_) => continue,
+            };
             if !root.is_absolute() || key(&root) != entry.file_name().to_string_lossy() {
                 continue;
             }

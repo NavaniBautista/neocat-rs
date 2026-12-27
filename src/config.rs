@@ -158,7 +158,12 @@ impl Default for Model {
             motor: Motor::Auto,
             nombre: "qwen3.6".into(),
             url: "http://127.0.0.1:8080/v1".into(),
-            binario: "~/.local/opt/llama.cpp/current/llama-completion".into(),
+            binario: if cfg!(windows) {
+                "llama-completion.exe"
+            } else {
+                "~/.local/opt/llama.cpp/current/llama-completion"
+            }
+            .into(),
             pesos: "~/models/qwen3.6-35b-a3b-mtp/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf".into(),
             pensar: false,
             max_tokens: 4096,
@@ -179,7 +184,7 @@ impl Default for Gateway {
         Self {
             nombre: "nvidia/nemotron-3-ultra-550b-a55b".into(),
             url: "http://127.0.0.1:4000/v1".into(),
-            usar_archivo_local: true,
+            usar_archivo_local: cfg!(unix),
         }
     }
 }
@@ -254,7 +259,9 @@ pub struct Mcp {
 }
 
 pub fn home() -> PathBuf {
-    env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 pub fn expand(path: &Path) -> PathBuf {
     match path.strip_prefix("~") {
@@ -263,8 +270,18 @@ pub fn expand(path: &Path) -> PathBuf {
     }
 }
 pub fn executable(path: &Path) -> Option<PathBuf> {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     let path = expand(path);
+    #[cfg(windows)]
+    let path = match path.extension() {
+        None => path.with_extension("exe"),
+        Some(ext) if ext.eq_ignore_ascii_case("exe") => path,
+        _ => return None,
+    };
+    #[cfg(windows)]
+    let valid = |p: &Path| p.is_file();
+    #[cfg(unix)]
     let valid = |p: &Path| {
         p.metadata()
             .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -291,6 +308,17 @@ impl Paths {
         if let Some(p) = env::var_os("NEO_HOME") {
             let root = PathBuf::from(p);
             ensure!(root.is_absolute(), "NEO_HOME necesita una ruta absoluta");
+            return Ok(Self {
+                config: root.join("neo.toml"),
+                state: root.join("datos"),
+            });
+        }
+        if cfg!(windows) {
+            let root = env::var_os("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .context("Configura LOCALAPPDATA o NEO_HOME")?
+                .join("NeoCat");
             return Ok(Self {
                 config: root.join("neo.toml"),
                 state: root.join("datos"),
@@ -387,7 +415,7 @@ impl Config {
             "El canal de voz se cuenta desde 1 y no puede superar canales"
         );
         ensure!(
-            matches!(v.backend.as_str(), "auto" | "pulse" | "alsa")
+            matches!(v.backend.as_str(), "auto" | "pulse" | "alsa" | "dshow")
                 && (1..=600).contains(&v.segundos),
             "Revisa el backend de audio y la duración (1 a 600 s)"
         );

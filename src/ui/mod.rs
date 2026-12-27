@@ -29,6 +29,7 @@ use std::{
     io::{self, IsTerminal, Write},
     time::{Duration, Instant},
 };
+#[cfg(unix)]
 use tokio::signal::unix::{SignalKind, signal};
 
 struct Terminal {
@@ -90,8 +91,11 @@ pub async fn run(cfg: Config, p: Project, demo: bool) -> Result<()> {
         p.update("Disponible", "Esperando una tarea")?;
     }
     let mut a = App::new(p, cfg, j, demo);
+    #[cfg(unix)]
     let mut exit = signal(SignalKind::terminate())?;
+    #[cfg(unix)]
     let mut hangup = signal(SignalKind::hangup())?;
+    #[cfg(unix)]
     let mut interrupted = signal(SignalKind::interrupt())?;
     let mono = env::var_os("NO_COLOR").is_some();
     let true_color = env::var("COLORTERM").is_ok_and(|s| s == "truecolor" || s == "24bit")
@@ -207,6 +211,12 @@ pub async fn run(cfg: Config, p: Project, demo: bool) -> Result<()> {
             dirty = true;
             continue;
         }
+        #[cfg(windows)]
+        tokio::select! {
+            _=tokio::signal::ctrl_c()=>break,
+            _=tokio::time::sleep(Duration::from_millis(16))=>{}
+        }
+        #[cfg(unix)]
         tokio::select! {
             _=exit.recv()=>break,
             _=hangup.recv()=>break,
@@ -220,6 +230,10 @@ pub async fn run(cfg: Config, p: Project, demo: bool) -> Result<()> {
 /// An isolated tmux socket keeps key bindings out of other sessions.
 pub fn tmux(p: &Project, cfg: &Config) -> Result<()> {
     use clap::ValueEnum;
+    ensure!(
+        !cfg!(windows),
+        "Para usar tmux, abre Neo desde WSL. En Windows ejecuta neo directamente."
+    );
     let program = env::current_exe()?;
     let mut tmux = std::process::Command::new("tmux");
     tmux.args([

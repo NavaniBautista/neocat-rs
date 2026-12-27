@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 use neocat_rs::{
     agent::{Event, Job, Mode, Running},
     config::{Config, Mcp, Motor, Paths},
