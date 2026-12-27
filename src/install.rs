@@ -210,10 +210,10 @@ async fn install_one(paths: &Paths, tool: &Tool, from: Option<&Path>) -> Result<
         .context("Falta la carpeta de herramientas")?;
     private_dir(parent)?;
     let tmp = parent.join(format!(".preparando-{}", unique()));
-    let mut builder = DirBuilder::new();
     #[cfg(unix)]
-    builder.mode(0o700);
-    builder.create(&tmp)?;
+    DirBuilder::new().mode(0o700).create(&tmp)?;
+    #[cfg(windows)]
+    DirBuilder::new().create(&tmp)?;
     let work = Staging(tmp);
     let bin = work.0.join("bin");
     private_dir(&bin)?;

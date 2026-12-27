@@ -392,9 +392,9 @@ pub fn draw(m: Mood, frame: u64, still: bool) -> Sprite {
             a.dot(38, 14, 0x8298bb);
         }
     }
-    for x in 6..=34 {
-        if a.0[34][x] == 0 {
-            a.0[34][x] = 0x252940;
+    for pixel in &mut a.0[34][6..=34] {
+        if *pixel == 0 {
+            *pixel = 0x252940;
         }
     }
     a
