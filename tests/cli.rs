@@ -219,3 +219,26 @@ fn instala_una_copia_local_y_la_conserva() {
             .contains("GGA  ·  /usr/bin/true")
     );
 }
+#[test]
+fn tmux_transmite_ruta_y_preferencias_sin_construir_una_linea_shell() {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new();
+    let stub = lab.0.join("tmux");
+    fs::write(&stub, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
+    let project = lab.0.join("proyecto con espacios");
+    fs::create_dir(&project).unwrap();
+    let out = lab
+        .cmd("uno")
+        .env("PATH", &lab.0)
+        .arg("-C")
+        .arg(&project)
+        .args(["tmux", "--modelo", "gguf", "--sin-animacion"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let args = stdout(&out);
+    assert!(args.contains(&format!("-c\n{}\nenv\n", project.display())));
+    assert!(args.contains("--modelo\ngguf\n--sin-animacion\n;\n"));
+    assert!(args.contains("bind-key\ng\nsend-keys\nC-g"));
+}

@@ -210,7 +210,7 @@ async fn run() -> Result<()> {
     let result = match args.comando {
         None | Some(Action::Abrir) => return neocat_rs::ui::run(cfg, p, false).await,
         Some(Action::Demo) => return neocat_rs::ui::run(cfg, p, true).await,
-        Some(Action::Tmux) => return neocat_rs::ui::tmux(&p),
+        Some(Action::Tmux) => return neocat_rs::ui::tmux(&p, &cfg),
         Some(Action::Voz { accion }) => match accion {
             Voz::Estado => voice::info(&cfg.voz),
             Voz::Transcribir { archivo } => voice::wav(&cfg.voz, &p, &archivo).await?,

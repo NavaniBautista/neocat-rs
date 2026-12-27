@@ -218,24 +218,35 @@ pub async fn run(cfg: Config, p: Project, demo: bool) -> Result<()> {
 }
 
 /// An isolated tmux socket keeps key bindings out of other sessions.
-pub fn tmux(p: &Project) -> Result<()> {
+pub fn tmux(p: &Project, cfg: &Config) -> Result<()> {
+    use clap::ValueEnum;
     let program = env::current_exe()?;
-    let status = std::process::Command::new("tmux")
-        .args([
-            "-L",
-            "neo",
-            "-f",
-            "/dev/null",
-            "new-session",
-            "-A",
-            "-s",
-            &p.key,
-            "-c",
-        ])
-        .arg(&p.root)
-        .arg("env")
-        .arg("COLORTERM=truecolor")
-        .arg(program)
+    let mut tmux = std::process::Command::new("tmux");
+    tmux.args([
+        "-L",
+        "neo",
+        "-f",
+        "/dev/null",
+        "new-session",
+        "-A",
+        "-s",
+        &p.key,
+        "-c",
+    ])
+    .arg(&p.root)
+    .arg("env")
+    .arg("COLORTERM=truecolor")
+    .arg(program);
+    let model = cfg
+        .modelo
+        .motor
+        .to_possible_value()
+        .context("Motor de modelo desconocido")?;
+    tmux.arg("--modelo").arg(model.get_name());
+    if cfg.ui.reduced_motion {
+        tmux.arg("--sin-animacion");
+    }
+    let status = tmux
         .args([
             ";",
             "bind-key",
