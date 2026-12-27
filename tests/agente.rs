@@ -800,3 +800,58 @@ async fn memoria_del_agente_busca_en_su_proyecto_y_pide_permiso_para_una_nota() 
     assert!(r.is_err() && n == 1);
     assert!(!l.p.root.join("guardada").exists());
 }
+
+#[tokio::test]
+async fn plan_automatico_explora_conserva_la_solicitud_y_no_precertifica() {
+    let mut l = Lab::make();
+    l.cfg.gentleman.automatico = true;
+    fs::write(l.p.root.join("saludo.txt"), "ANTES").unwrap();
+    l.cfg.modelo.binario = l.fixture("llama", r#"
+        for arg; do file=$arg; done
+        if grep -q 'Guardado · saludo.txt' "$file"; then echo Listo
+        elif grep -q 'Plan registrado' "$file"; then
+            echo '{"herramienta":"editar","argumentos":{"ruta":"saludo.txt","original":"ANTES","nuevo":"DESPUÉS"}}'
+        elif grep -q '1 | ANTES' "$file"; then
+            echo '{"herramienta":"planificar","argumentos":{"tareas":["Actualizar saludo | Buscar DESPUÉS","Verificar salida | Probar la aplicación"]}}'
+        else echo '{"herramienta":"leer","argumentos":{"ruta":"saludo.txt"}}'
+        fi
+    "#);
+    let prompt = "Ajusta el saludo y valida sus acentos";
+    let (r, n, j) = l.run(question(prompt, Mode::Work), false).await;
+    assert!(r.is_err() && n == 1 && j.feature.is_none());
+    let (r, n, mut j) = l.run(question(prompt, Mode::Work), true).await;
+    assert_eq!(r.unwrap(), "Listo");
+    assert_eq!(n, 1);
+    let feature = j.feature.as_ref().unwrap();
+    assert_eq!(feature.goal, prompt);
+    assert_eq!(feature.tasks.len(), 2);
+    assert!(feature.steps[0].contains("saludo.txt") && feature.evidence.is_empty());
+    assert!(!l.p.root.join("odd").exists());
+    assert!(j.close().is_err());
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"
+        for arg; do file=$arg; done
+        if grep -q '^planificar ·' "$file"; then exit 4; fi
+        grep -q 'Actualizar saludo' "$file"
+        echo Retomado
+    "#,
+    );
+    let (r, _, j) = l.run(chat(Mode::Work), true).await;
+    assert_eq!(r.unwrap(), "Retomado");
+    assert_eq!(j.feature.unwrap().goal, prompt);
+}
+
+#[tokio::test]
+async fn un_plan_no_reemplaza_la_exploracion_ni_nace_en_consulta() {
+    let mut l = Lab::make();
+    l.cfg.gentleman.automatico = true;
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"echo '{"herramienta":"planificar","argumentos":{"tareas":["Tarea | Revisar"]}}'"#,
+    );
+    for mode in [Mode::Read, Mode::Review, Mode::Work] {
+        let (r, n, j) = l.run(chat(mode), true).await;
+        assert!(r.is_err() && n == 0 && j.feature.is_none());
+    }
+}

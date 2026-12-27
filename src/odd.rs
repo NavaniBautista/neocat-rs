@@ -1,4 +1,4 @@
-//! Local, explicitly activated adaptation of Organic Driven Development.
+//! Local adaptation of Organic Driven Development, with optional planning by the local agent.
 //! The same data produces the TUI, Markdown file and optional Engram copy.
 use crate::{
     agent::Job,
@@ -143,6 +143,22 @@ impl Feature {
         self.log.push(format!("Vinculaste T{id} a E{e}."));
         Ok(())
     }
+}
+
+/// Preserve the original user goal. Tool output can only describe unfinished
+/// tasks and intended checks, never approvals or evidence.
+pub fn draft(goal: &str, tasks: &[String]) -> Result<Feature> {
+    ensure!(
+        (1..=8).contains(&tasks.len()) && tasks.iter().map(String::len).sum::<usize>() <= 6000,
+        "Propón de 1 a 8 tareas breves con su comprobación."
+    );
+    let mut journal = Journal::default();
+    journal.plan(goal)?;
+    let mut feature = journal.feature.context("Falta el objetivo")?;
+    for task in tasks {
+        feature.define(task, None)?;
+    }
+    Ok(feature)
 }
 
 pub enum ResultView {
