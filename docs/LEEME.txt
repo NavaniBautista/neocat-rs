@@ -1,0 +1,55 @@
+NeoCat 0.2.0
+============
+
+Extrae todo el ZIP. La carpeta paquetes-neo incluye las herramientas de
+Gentleman para tu plataforma. Neo verifica sus sumas SHA-256 antes de
+instalarlas en tu cuenta. Conserva la configuración que ya tengas.
+
+Windows
+-------
+Abre Configurar-Neo.cmd y revisa lo que se instalará. También puedes
+abrir PowerShell en esta carpeta y ejecutar
+
+  .\neo.exe instalar --automatico --aplicar
+  .\neo.exe doctor --sin-mic
+  .\neo.exe -C 'C:\Proyectos\Mi app' permisos
+  .\neo.exe -C 'C:\Proyectos\Mi app'
+
+Sustituye la ruta por tu proyecto. Si ya usas Neo y tu modelo en Linux,
+puedes conservar esa instalación desde PowerShell con
+
+  .\Neo-WSL.ps1 -C 'C:\Proyectos\Mi app'
+
+Linux y WSL2
+------------
+Desde la carpeta en la que extrajiste el ZIP, ejecuta
+
+  chmod +x ./neo
+  ./neo instalar --automatico --aplicar
+  ./neo doctor --sin-mic
+  ./neo -C "$HOME/mi-proyecto"
+
+Si ya tienes Neo en Linux, puedes conservar el binario y usar únicamente
+los paquetes del ZIP con este comando en la carpeta extraída
+
+  neo instalar --automatico --desde ./paquetes-neo --aplicar
+
+Primeros pasos
+--------------
+Prueba la interfaz con «neo demo». Para conversar, conecta un servidor
+local de Chat Completions o configura llama-completion y los pesos GGUF.
+El ZIP no incluye modelos. Para dictar necesitas FFmpeg y pesos de Whisper.
+«neo doctor --sin-mic» muestra las rutas y los recursos disponibles.
+
+En el chat, escribe /automatico para ver el estado y /automatico activar
+si tu configuración anterior tenía desactivada la memoria o la web.
+Usa /permisos para comprobar el acceso a cada carpeta. Ctrl+Y autoriza
+una sola propuesta. Esc la rechaza. Neo usa los permisos de tu cuenta.
+
+Con internet, prueba /web https://doc.rust-lang.org/book/ o
+/web github: engram. Con /automatico local conservas el seguimiento
+sin consultas web ni Engram. En Windows nativo se incluye Engram.
+En Linux y WSL2 se incluyen también Gentle AI y Guardian Angel.
+
+Manual
+https://github.com/NavaniBautista/neocat-rs/blob/feat/neo-automatico/docs/manual.md
