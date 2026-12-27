@@ -331,6 +331,9 @@ fn permisos_explica_el_acceso_sin_crear_archivos() {
     let lab = Lab::new();
     let report = lab.ok("uno", &["permisos"]);
     assert!(report.contains("Carpeta · ") && report.contains("Web · "));
+    assert!(report.contains("leer sí"), "{report}");
+    #[cfg(windows)]
+    assert!(report.contains("crear archivos sí"), "{report}");
     assert!(!lab.0.join("home/datos").exists());
     assert!(fs::read_dir(lab.0.join("uno")).unwrap().next().is_none());
 }

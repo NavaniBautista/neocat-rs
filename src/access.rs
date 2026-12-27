@@ -139,8 +139,27 @@ fn rights(path: &Path) -> String {
 
 #[cfg(windows)]
 fn rights(path: &Path) -> String {
-    let read = if path.read_dir().is_ok() { "sí" } else { "no" };
-    format!("Acceso a la carpeta · leer {read} · Windows comprueba cada escritura")
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_LIST_DIRECTORY: u32 = 0x01;
+    const FILE_ADD_FILE: u32 = 0x02;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let allowed = |right| {
+        if std::fs::OpenOptions::new()
+            .access_mode(right)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .is_ok()
+        {
+            "sí"
+        } else {
+            "no"
+        }
+    };
+    format!(
+        "Acceso a la carpeta · leer {} · crear archivos {} · Windows comprueba cada archivo",
+        allowed(FILE_LIST_DIRECTORY),
+        allowed(FILE_ADD_FILE)
+    )
 }
 
 pub fn report(c: &Config, p: &Project) -> String {
