@@ -48,6 +48,7 @@ pub enum Hit {
     Motion,
     Think,
     Web,
+    Tracking,
     Read,
     Stop,
     Close,

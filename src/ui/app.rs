@@ -985,6 +985,7 @@ impl App {
             Hit::Motion => self.cfg.ui.reduced_motion = !self.cfg.ui.reduced_motion,
             Hit::Think if !self.demo => self.command("pensar")?,
             Hit::Web if !self.demo => self.command("internet")?,
+            Hit::Tracking if !self.demo => self.command("automatico")?,
             Hit::Read if !self.cfg.permisos.edits() && !self.demo => self.command("permisos")?,
             Hit::Read => {
                 self.mode = if self.mode == Mode::Read {

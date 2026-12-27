@@ -73,6 +73,46 @@ fn ancho_del_editor_y_permiso_visibles() {
     }
 }
 #[test]
+fn el_seguimiento_abre_su_panel_y_respeta_el_espacio_y_el_modelo() {
+    let mut a = app();
+    a.cfg.gentleman.automatico = true;
+    a.cfg.gentleman.engram = true;
+    a.cfg.ui.reduced_motion = true;
+    a.project.name = "proyecto con un nombre largo y acentos áéíóú".repeat(4);
+    a.journal.plan("Importar fechas").unwrap();
+    neocat_rs::odd::handle(&mut a.journal, "tarea Leer fechas | prueba de calendario").unwrap();
+    for pending in [true, false] {
+        a.journal.notebook.pending = pending;
+        for cols in [25, 32, 40, 55, 60, 64, 80, 120] {
+            let frame = view(&a, cols, 24, false);
+            let status = frame.zones.iter().find(|r| r.action == Hit::Tracking);
+            if cols >= 80 {
+                let hit = status.unwrap();
+                let name = if pending {
+                    "Engram pendiente"
+                } else {
+                    "Seguimiento"
+                };
+                assert!(frame.plain().contains(name));
+                assert_eq!(frame.hit(hit.x, hit.y), Some(Hit::Tracking));
+                a.hit(Hit::Tracking).unwrap();
+                let Some(Overlay::Text { body, .. }) = a.panel.take() else {
+                    panic!()
+                };
+                assert!(body.contains("Importar fechas") && body.contains("0 de 1"));
+            }
+            let model = frame.zones.iter().find(|r| r.action == Hit::Model).unwrap();
+            if let Some(hit) = status {
+                assert!(hit.x + hit.w < model.x);
+            }
+            assert!(frame.plain().lines().all(|l| width(l) <= cols));
+        }
+    }
+    a.cfg.modelo.motor = neocat_rs::config::Motor::Nvidia;
+    let frame = view(&a, 120, 34, true);
+    assert!(!frame.zones.iter().any(|r| r.action == Hit::Tracking));
+}
+#[test]
 fn bajo_movimiento_y_gato_con_teclado() {
     let mut a = app();
     a.cfg.ui.reduced_motion = true;

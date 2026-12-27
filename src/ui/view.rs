@@ -46,7 +46,20 @@ fn header(f: &mut Frame, a: &App) {
     };
     let left = w.saturating_sub(width(&label) + x);
     if left > x + 10 {
-        let project = fit(&a.project.name, left - x - 10);
+        let mut available = left - x - 10;
+        if !a.demo && !remote && a.cfg.gentleman.automatico {
+            let (status, color) = if a.cfg.gentleman.engram && a.journal.notebook.pending {
+                ("Engram pendiente", GOLD)
+            } else {
+                ("Seguimiento", LILAC)
+            };
+            if available >= width(status) + 12 {
+                let start = left - width(status) - 3;
+                f.button(start, y, status, color, Hit::Tracking);
+                available = start - x - 11;
+            }
+        }
+        let project = fit(&a.project.name, available);
         f.text(x + 7, y, "/", SOFT, false);
         f.text(x + 9, y, &project, TEXT, false);
     }

@@ -220,14 +220,23 @@ impl Setting {
             Self::Automation(Automation::Activar) => {
                 "Neo podrá consultar sitios permitidos con tus palabras, preparar planes y actualizar el resumen de Engram con rutas relativas y resultados. Cada cambio de archivos y cada comando seguirá pidiendo permiso."
             }
-            Self::Automation(_) => {
-                "Apagaré las consultas web y la conexión de Neo con Engram para esta carpeta."
+            Self::Automation(Automation::Local) => {
+                "Guardaré los planes y la actividad solo en el equipo. Apagaré las consultas web y la conexión con Engram para esta carpeta."
             }
-            Self::Web(_) => {
-                "Las consultas con tus términos podrán salir hacia los sitios permitidos sin volver a preguntar."
+            Self::Automation(Automation::Apagar) => {
+                "Detendré el seguimiento, las consultas web y la conexión con Engram. Conservaré los planes y las notas que ya guardaste."
             }
-            Self::Profile(_) => {
-                "Podré proponerte acciones en esta carpeta. Cada propuesta seguirá necesitando Ctrl+Y."
+            Self::Web(Internet::Automatico) => {
+                "Web automática. Podré enviar tus términos a los sitios permitidos. Si el modelo agrega datos, te preguntaré."
+            }
+            Self::Web(Internet::Pregunta) => "Pediré autorización para cada consulta web.",
+            Self::Web(Internet::Apagado) => "Apagaré las consultas web para esta carpeta.",
+            Self::Profile(Profile::Lectura) => "Solo podré consultar archivos.",
+            Self::Profile(Profile::Archivos) => {
+                "Perfil archivos. Podré proponerte crear, editar y deshacer cambios dentro del proyecto. Cada propuesta seguirá necesitando Ctrl+Y."
+            }
+            Self::Profile(Profile::Confirmar) => {
+                "Perfil confirmar. Podré proponer ediciones y ejecutar comandos, GGA y servidores MCP con tu cuenta. Los programas pueden salir de la carpeta y acceder a la red. Cada propuesta seguirá necesitando Ctrl+Y."
             }
         }.into()
     }
@@ -253,6 +262,18 @@ pub fn automation_report(c: &Config, j: &Journal) -> String {
         c.web.modo.label(),
         c.permisos.label()
     );
+    if let Some(plan) = &j.feature {
+        let goal = plan.goal.split_whitespace().collect::<Vec<_>>().join(" ");
+        text.push_str(&format!("\n\nObjetivo · {}", crate::store::cut(&goal, 240)));
+        if !plan.tasks.is_empty() {
+            let done = plan.tasks.iter().filter(|t| t.proof.is_some()).count();
+            text.push_str(&format!(
+                "\nTareas verificadas · {done} de {}",
+                plan.tasks.len()
+            ));
+        }
+        text.push_str("\n/odd muestra las tareas y sus evidencias.");
+    }
     let log = j.notebook.report();
     if !log.is_empty() {
         text.push_str(&format!("\n\nActividad reciente · esta carpeta\n{log}"));
