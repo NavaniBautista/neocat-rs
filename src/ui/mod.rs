@@ -1,4 +1,5 @@
 pub mod app;
+pub mod brand;
 pub mod cat;
 pub mod editor;
 mod kitten;

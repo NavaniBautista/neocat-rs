@@ -10,6 +10,23 @@ pub const MINT: Rgb = 0x79e4d4;
 pub const PINK: Rgb = 0xff829c;
 pub const GOLD: Rgb = 0xffda84;
 pub const PAPER: Rgb = 0xfff2d9;
+/// Six columns, including whiskers. Also readable on a monochrome terminal.
+pub fn tiny(m: Mood) -> &'static str {
+    match m {
+        Mood::Idle => "=^.^= ",
+        Mood::Think => "=o.o=…",
+        Mood::Read => "=v.v= ",
+        Mood::Type => "=>.<=_",
+        Mood::Test => "=o.o=✓",
+        Mood::Listen => "=O.O=)",
+        Mood::Transcribe => "=o.o=~",
+        Mood::Ask => "=o.o=?",
+        Mood::Happy => "=^v^=!",
+        Mood::Error => "=T.T=!",
+        Mood::Pet => "=^.^=♥",
+        Mood::Sleep => "=-.-=z",
+    }
+}
 const INK: Rgb = 0x382136;
 const RIM: Rgb = 0x8f4742;
 const BLOOM: Rgb = 0xff9a95;

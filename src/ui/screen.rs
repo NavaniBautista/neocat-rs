@@ -185,12 +185,19 @@ impl Frame {
         self.text(x, y, label, fg, true);
         self.region(x, y, width(label), 1, hit);
     }
-    pub fn cat(&mut self, x: usize, y: usize, sprite: &Sprite, small: bool) {
+    pub fn cat(
+        &mut self,
+        x: usize,
+        y: usize,
+        sprite: &Sprite,
+        small: bool,
+        mood: crate::agent::Mood,
+    ) {
         if self.mono {
             let (w, h) = if small { (21, 9) } else { (41, 18) };
             for (i, s) in [
                 "  /\\_/\\  ",
-                " ( o.o ) ",
+                cat::tiny(mood),
                 "  > ^ <  ",
                 " /|   |\\ ",
                 "(_|___|_)",
@@ -208,6 +215,18 @@ impl Frame {
         } else {
             (cat::W, cat::H / 2, 1)
         };
+        self.pixels(x, y, sprite, (w, h), step);
+        self.region(x, y, w, h, Hit::Cat);
+    }
+    pub fn pixels(
+        &mut self,
+        x: usize,
+        y: usize,
+        sprite: &Sprite,
+        (w, h): (usize, usize),
+        step: usize,
+    ) {
+        assert!(step > 0 && w.saturating_sub(1) * step < cat::W && 2 * h * step <= cat::H);
         for dy in 0..h {
             for dx in 0..w {
                 let (u, v) = (x + dx, y + dy);
@@ -225,7 +244,6 @@ impl Frame {
                 cell.ch = if a == b { " ".into() } else { "▀".into() };
             }
         }
-        self.region(x, y, w, h, Hit::Cat);
     }
     pub fn plain(&self) -> String {
         self.rows

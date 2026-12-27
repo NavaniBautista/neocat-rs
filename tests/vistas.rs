@@ -117,3 +117,20 @@ fn no_acepta_por_voz_ni_con_enter() {
     a.key(K::new(C::Esc, M::NONE), &frame).unwrap();
     assert!(!rx.try_recv().unwrap());
 }
+#[test]
+fn neo_sigue_presente_en_vistas_estrechas_y_sin_color() {
+    let mut a = app();
+    a.add(Kind::Cat, "Reviso la solicitud");
+    for m in [Mood::Ask, Mood::Error, Mood::Pet, Mood::Test, Mood::Happy] {
+        a.mood = m;
+        let face = neocat_rs::ui::cat::tiny(m);
+        assert_eq!(width(face), 6);
+        for (w, h, mono) in [(36, 15, false), (32, 10, true), (104, 30, true)] {
+            let f = view(&a, w, h, mono);
+            assert!(f.plain().contains(face));
+            if mono {
+                assert!(!f.plain().contains('▀'));
+            }
+        }
+    }
+}

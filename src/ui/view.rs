@@ -24,7 +24,11 @@ fn header(f: &mut Frame, a: &App) {
     let w = f.w;
     let y = usize::from(f.h >= 30);
     let x = if w < 58 { 1 } else { 3 };
-    f.button(x, y, "NeoCat", PEACH, Hit::Cat);
+    if a.show_cat && (f.h < 16 || w < 66 && (!a.log.is_empty() || a.busy() || a.panel.is_some())) {
+        f.button(x, y, cat::tiny(a.mood), accent(a.mood), Hit::Cat);
+    } else {
+        f.button(x, y, "NeoCat", PEACH, Hit::Cat);
+    }
     let remote = a.cfg.modelo.motor.remote();
     let name = if a.demo {
         "Ensayo".to_owned()
@@ -97,19 +101,30 @@ fn intro(f: &mut Frame, a: &App, top: usize, bottom: usize) {
         "¿Qué programamos hoy?"
     };
     if a.show_cat && w >= 76 && h >= 18 {
-        let left = (w - 72) / 2;
+        let left = (w - if w >= 85 && !a.demo && !f.mono {
+            79
+        } else {
+            72
+        }) / 2;
         let y = top + (h - 18) / 2;
-        f.cat(left, y, &sprite, false);
+        f.cat(left, y, &sprite, false, m);
         let x = left + 44;
         let mid = y + 8;
-        let title_line = if a.demo {
-            "MODO DE PRÁCTICA"
+        if a.demo {
+            f.text(x, mid - 4, "MODO DE PRÁCTICA", PEACH, true);
+        } else if !f.mono && x + super::brand::WIDTH + 2 <= w {
+            f.pixels(
+                x,
+                mid - 7,
+                &super::brand::wordmark(),
+                (super::brand::WIDTH, super::brand::HEIGHT.div_ceil(2)),
+                1,
+            );
         } else {
-            "N E O C A T"
-        };
-        f.text(x, mid - 4, title_line, PEACH, true);
-        f.text(x, mid - 2, title, PAPER, true);
-        f.text(x, mid - 1, &fit(subtitle, w - x - 1), TEXT, false);
+            f.text(x, mid - 4, "N E O C A T", PEACH, true);
+        }
+        f.text(x, mid - 1, title, PAPER, true);
+        f.text(x, mid, &fit(subtitle, w - x - 1), TEXT, false);
         if !a.demo {
             f.button(x, mid + 2, "F9", MINT, Hit::Voice);
             f.text(x + 5, mid + 2, "Dictar una tarea", SUB, false);
@@ -141,6 +156,7 @@ fn intro(f: &mut Frame, a: &App, top: usize, bottom: usize) {
                 y,
                 if cat_h == 9 { &compact } else { &sprite },
                 cat_h == 9,
+                m,
             );
         }
         let at = y + cat_h;
@@ -262,6 +278,7 @@ fn companion(f: &mut Frame, a: &App, top: usize, bottom: usize) -> usize {
             cat::draw(a.mood, a.tick, a.cfg.ui.reduced_motion)
         },
         small,
+        a.mood,
     );
     f.centered(0, y + height, width, a.mood.name(), accent(a.mood), true);
     if y + height + 1 < bottom && !a.message.is_empty() {

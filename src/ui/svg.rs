@@ -23,6 +23,20 @@ pub fn pixels(sprite: &Sprite) -> String {
     }
     out
 }
+/// Face from the compact terminal drawing, for the icon at 16 px.
+pub fn icon() -> String {
+    let small = super::kitten::compact(crate::agent::Mood::Idle, 0, true);
+    let mut face = Sprite::default();
+    for y in 0..12 {
+        for x in 0..15 {
+            face.0[y + 2][x] = small.0[y * 2][(x + 2) * 2];
+        }
+    }
+    format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' width='64' height='64' shape-rendering='crispEdges' role='img' aria-label='Neo'><rect width='16' height='16' rx='3' fill='#101320'/>{}</svg>",
+        pixels(&face)
+    )
+}
 pub fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
