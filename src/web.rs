@@ -75,7 +75,7 @@ pub fn intent(prompt: &str) -> Option<String> {
 }
 
 // A model may have copied data from the repo or from a page, even if the
-// destination is trusted. Automatic mode only sends the user's own terms.
+// destination is trusted. The web preference alone only covers the user's own terms.
 pub fn supplied_by_user(input: &str, prompt: &str) -> bool {
     if intent(prompt).as_deref() == Some(input) {
         return true;

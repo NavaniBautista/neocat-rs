@@ -1,6 +1,6 @@
 use super::{
     app::{App, Kind, MODELS, Overlay},
-    cat::{self, GOLD, MINT, PAPER, PEACH, PINK, Rgb},
+    cat::{self, GOLD, MINT, NIGHT, PAPER, PEACH, PINK, Rgb},
     screen::{self, EDGE, FIELD, Frame, Hit, LILAC, SOFT, SUB, TEXT, fit, width, wrap},
 };
 use crate::{
@@ -75,6 +75,26 @@ fn header(f: &mut Frame, a: &App) {
     }
 }
 
+fn auto_button(f: &mut Frame, a: &App, x: usize, y: usize, space: usize) {
+    if !a.show_auto_button() {
+        return;
+    }
+    let active = a.auto_active();
+    let label = match (active, space >= 16) {
+        (true, true) => " F8 Auto activo ",
+        (false, true) => " F8 Automático ",
+        (true, false) => "F8 Auto ✓",
+        (false, false) => "F8 Auto",
+    };
+    let (bg, fg) = if active {
+        (MINT, NIGHT)
+    } else {
+        (FIELD, LILAC)
+    };
+    f.bg(x, y, width(label), 1, bg);
+    f.button(x, y, label, fg, Hit::Auto);
+}
+
 fn stars(f: &mut Frame, cx: usize, cy: usize) {
     for (dx, dy, mark, color) in [
         (-30, -3, "·", 0x697895),
@@ -106,10 +126,14 @@ fn intro(f: &mut Frame, a: &App, top: usize, bottom: usize) {
     } else {
         "Hola, soy Neo."
     };
-    let subtitle = if a.demo {
+    let subtitle = if a.demo && a.auto_active() {
+        "Ensayo con permisos automáticos."
+    } else if a.demo {
         "Ensayo sin modelo ni archivos reales."
     } else if !a.message.is_empty() {
         a.message.as_str()
+    } else if a.auto_active() {
+        "F8 vuelve al modo manual."
     } else {
         "¿Qué programamos hoy?"
     };
@@ -147,8 +171,12 @@ fn intro(f: &mut Frame, a: &App, top: usize, bottom: usize) {
             f.text(x + 5, mid + 6, "Consultar atajos", SUB, false);
         } else {
             f.text(x, mid + 2, "Escribe una tarea y pulsa Enter.", MINT, false);
-            f.text(x, mid + 4, "Practica aceptar o rechazar", SUB, false);
-            f.text(x, mid + 5, "un cambio ficticio.", SUB, false);
+            if a.auto_active() {
+                f.text(x, mid + 4, "F8 vuelve al modo manual.", SUB, false);
+            } else {
+                f.text(x, mid + 4, "Practica aceptar o rechazar", SUB, false);
+                f.text(x, mid + 5, "un cambio ficticio.", SUB, false);
+            }
         }
     } else {
         let cat_h = if !a.show_cat {
@@ -322,6 +350,7 @@ fn transcript(f: &mut Frame, a: &App, top: usize, bottom: usize) {
             Kind::User => Some(("Tú", LILAC)),
             Kind::Cat => Some(("Neo", PEACH)),
             Kind::Error => Some(("Neo · atención", PINK)),
+            Kind::Preview => Some(("Vista previa · Auto", MINT)),
             Kind::Note | Kind::Tool => None,
         };
         if !content.is_empty() && !(last_tool && entry.kind == Kind::Tool) {
@@ -382,7 +411,8 @@ fn overlay(f: &mut Frame, a: &App, overlay: &Overlay, top: usize) {
     let h = f.h;
     let w = f.w;
     let consent = matches!(overlay, Overlay::Consent(_));
-    let x = if consent && w >= 82 {
+    let auto = matches!(overlay, Overlay::Auto { .. });
+    let x = if (consent || auto) && w >= 80 {
         companion(f, a, top, h - 3)
     } else if w > 64 {
         4
@@ -445,6 +475,14 @@ fn overlay(f: &mut Frame, a: &App, overlay: &Overlay, top: usize) {
     } else {
         let (title, body) = match overlay {
             Overlay::Consent(req) => (req.title.as_str(), req.detail.as_str()),
+            Overlay::Auto { body, .. } => (
+                if span >= 28 {
+                    "Automático para esta sesión"
+                } else {
+                    "Auto en esta sesión"
+                },
+                body.as_str(),
+            ),
             Overlay::Text { title, body } => (title.as_str(), body.as_str()),
             _ => unreachable!(),
         };
@@ -452,14 +490,14 @@ fn overlay(f: &mut Frame, a: &App, overlay: &Overlay, top: usize) {
             x,
             top,
             &fit(title, span),
-            if consent { GOLD } else { PEACH },
+            if consent || auto { GOLD } else { PEACH },
             true,
         );
         if x == 1 && consent && w >= 46 && width(title) + 14 < w {
             f.text(w - 12, top, "=^･ω･^=", GOLD, true);
         }
         let start = top + if h > 15 { 2 } else { 1 };
-        let visible = h - start - 3;
+        let visible = h - start - 3 - usize::from(auto);
         content.extend(lines(body, span, Kind::Cat, !consent));
         put_lines(
             f,
@@ -477,22 +515,65 @@ fn overlay(f: &mut Frame, a: &App, overlay: &Overlay, top: usize) {
             let limit = (a.scroll + visible).min(content.len());
             f.text(
                 x,
-                h - 3,
+                start + visible,
                 &fit(&format!("↑ ↓  ·  {limit} / {} líneas", content.len()), span),
                 SUB,
                 false,
             );
+        }
+        if auto {
+            let activate = if matches!(
+                overlay,
+                Overlay::Auto {
+                    waiting: Some(_),
+                    ..
+                }
+            ) {
+                " Ctrl+Y  Activar y aceptar "
+            } else {
+                " Ctrl+Y  Activar "
+            };
+            let activate = if width(activate) <= span {
+                activate
+            } else {
+                "Ctrl+Y Aceptar + Auto"
+            };
+            f.bg(x, h - 3, width(activate), 1, MINT);
+            f.button(x, h - 3, activate, NIGHT, Hit::EnableAuto);
+            if span >= width(activate) + 14 {
+                f.button(
+                    x + width(activate) + 3,
+                    h - 3,
+                    "Esc  Volver",
+                    SUB,
+                    Hit::Close,
+                );
+            } else {
+                f.button(x, h - 1, "Esc  Volver", SUB, Hit::Close);
+            }
+            return;
         }
         if consent {
             f.bg(0, h - 2, w, 2, FIELD);
             f.text(
                 x,
                 h - 2,
-                &fit("Ctrl+Y  Autorizar una vez", span),
+                if span >= 25 {
+                    "Ctrl+Y  Autorizar una vez"
+                } else {
+                    "Ctrl+Y  Solo una vez"
+                },
                 GOLD,
                 true,
             );
-            f.button(x, h - 1, "N / Esc  Rechazar", PINK, Hit::Reject);
+            let reject = if span < 28 {
+                "N  Rechazar"
+            } else {
+                "N / Esc  Rechazar"
+            };
+            f.button(x, h - 1, reject, PINK, Hit::Reject);
+            let space = if span >= 37 { 16 } else { 9 };
+            auto_button(f, a, x + span - space, h - 1, space);
             return;
         }
     }
@@ -588,9 +669,12 @@ fn footer(f: &mut Frame, a: &App, top: usize) -> usize {
     };
     if a.busy() {
         f.button(x, ybottom, "Esc  Detener", PINK, Hit::Stop);
+        if a.auto_active() {
+            auto_button(f, a, x + 14, ybottom, if w >= 56 { 16 } else { 9 });
+        }
         if a.voice.is_some() && w >= 37 {
             f.button(w - x - 12, ybottom, "F9  Terminar", MINT, Hit::Voice);
-            if a.mood == Mood::Listen && w > 56 {
+            if a.mood == Mood::Listen && w > if a.auto_active() { 80 } else { 56 } {
                 let n = usize::from(a.voice_level);
                 let meter = if a.cfg.ui.reduced_motion {
                     format!("Voz {n} / 10")
@@ -599,7 +683,7 @@ fn footer(f: &mut Frame, a: &App, top: usize) -> usize {
                 };
                 f.text(w / 2 - 5, ybottom, &meter, MINT, false);
             }
-        } else if w > 35 {
+        } else if w > if a.auto_active() { 44 } else { 35 } {
             f.text(
                 w - x - 18,
                 ybottom,
@@ -609,7 +693,12 @@ fn footer(f: &mut Frame, a: &App, top: usize) -> usize {
             );
         }
     } else if a.demo {
-        f.button(x, ybottom, "Ctrl+C  Salir", SUB, Hit::Close);
+        if w >= 44 {
+            f.button(x, ybottom, "Ctrl+C  Salir", SUB, Hit::Close);
+            auto_button(f, a, x + 16, ybottom, if w >= 55 { 16 } else { 9 });
+        } else {
+            auto_button(f, a, x, ybottom, 9);
+        }
         if w >= 36 {
             f.button(w - 15, ybottom, "Enter  Enviar", MINT, Hit::Submit);
         }
@@ -625,30 +714,32 @@ fn footer(f: &mut Frame, a: &App, top: usize) -> usize {
             },
             Hit::Read,
         );
-        f.button(
-            x + 12,
-            ybottom,
-            if a.cfg.modelo.pensar {
-                "Ctrl+T profundo"
-            } else {
-                "Ctrl+T rápido"
-            },
-            SUB,
-            Hit::Think,
-        );
-        f.button(x + 30, ybottom, "F1 ayuda", SUB, Hit::Help);
-        if w >= 90 {
+        auto_button(f, a, x + 12, ybottom, 16);
+        let full = w >= 87;
+        let key = if full { "Ctrl+T" } else { "^T" };
+        let think = if a.cfg.modelo.pensar {
+            "profundo"
+        } else {
+            "rápido"
+        };
+        f.button(x + 30, ybottom, &format!("{key} {think}"), SUB, Hit::Think);
+        if full {
+            f.button(x + 47, ybottom, "F1 ayuda", SUB, Hit::Help);
+        } else {
+            f.button(x + 42, ybottom, "F1", SUB, Hit::Help);
+        }
+        if w >= 102 {
             f.button(
-                x + 41,
+                x + 57,
                 ybottom,
-                &format!("Web {}", a.cfg.web.modo.label()),
+                &format!("Web {}", a.web_label()),
                 SUB,
                 Hit::Web,
             );
         }
-        if w >= 106 {
+        if w >= 117 {
             f.button(
-                x + 57,
+                x + 72,
                 ybottom,
                 if a.cfg.ui.reduced_motion {
                     "Sin animación"
@@ -659,18 +750,33 @@ fn footer(f: &mut Frame, a: &App, top: usize) -> usize {
                 Hit::Motion,
             );
         }
-        let voice = if a.cfg.voz.enviar {
+        let voice = if a.voice_autosend() {
             "F9 auto"
         } else {
             "F9 dictar"
         };
-        f.button(w - x - 26, ybottom, voice, SUB, Hit::Voice);
+        f.button(w - x - 24, ybottom, voice, SUB, Hit::Voice);
         f.button(w - x - 12, ybottom, "Enter enviar", MINT, Hit::Submit);
     } else {
-        f.button(x, ybottom, "F1", SUB, Hit::Help);
-        f.button(x + 4, ybottom, "F9 voz", SUB, Hit::Voice);
-        if w >= 39 {
-            f.button(x + 13, ybottom, mode, PEACH, Hit::Read);
+        let slot = if w >= 53 { 16 } else { 9 };
+        auto_button(f, a, x, ybottom, slot);
+        let next = if a.show_auto_button() {
+            x + slot + 2
+        } else {
+            x
+        };
+        f.button(
+            next,
+            ybottom,
+            if w >= 30 { "F9 voz" } else { "F9" },
+            SUB,
+            Hit::Voice,
+        );
+        if next + 11 < w - 9 {
+            f.button(next + 8, ybottom, "F1", SUB, Hit::Help);
+        }
+        if next + 19 < w - 9 {
+            f.button(next + 12, ybottom, mode, PEACH, Hit::Read);
         }
         f.button(w - 9, ybottom, "Enter ↵", MINT, Hit::Submit);
     }
@@ -706,7 +812,9 @@ pub fn view(a: &App, w: usize, h: usize, mono: bool) -> Frame {
         let w = f.w;
         f.centered(0, 0, w, "=^..^=  Neo", PEACH, true);
         f.centered(0, 2, w, "Amplía a 25 × 10", TEXT, false);
-        if a.panel.is_some() {
+        if a.auto_active() {
+            f.centered(0, 3, w, "F8 apaga Auto", MINT, true);
+        } else if a.panel.is_some() {
             f.centered(0, 3, w, "Esc para volver", SUB, false);
         }
         return f;

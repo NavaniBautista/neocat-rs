@@ -57,4 +57,5 @@
 <text x='430' y='535' fill='#303950' font-weight='normal'>│</text>
 <text x='460' y='575' fill='#ffda84' font-weight='bold'>Ctrl+Y  Autorizar una vez</text>
 <text x='460' y='595' fill='#ff829c' font-weight='bold'>N / Esc  Rechazar</text>
+<text x='940' y='595' fill='#c4aeff' font-weight='bold'> F8 Automático</text>
 </g></svg>

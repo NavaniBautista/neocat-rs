@@ -1,5 +1,5 @@
 //! A turn owns its cache and list of successfully consulted sources.
-use super::{Config, Event, Internet, Mood, Project, Sink};
+use super::{Config, Event, Internet, Mood, PermissionKind, Project, Sink};
 use crate::web::{Request, Response, supplied_by_user};
 use anyhow::{Result, ensure};
 
@@ -56,7 +56,8 @@ impl<'a> Browser<'a> {
                 } else {
                     ""
                 };
-                sink.confirm(
+                sink.request(
+                    PermissionKind::Web,
                     "¿Consulto esta página?",
                     &format!("GET {}\n\n{reason}El sitio recibirá la ruta y los parámetros de esta dirección. Revisa que no haya datos privados.", req.address()),
                 ).await?;

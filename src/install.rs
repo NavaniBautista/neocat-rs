@@ -354,9 +354,9 @@ pub async fn automatic(paths: &Paths, apply: bool, from: Option<&Path>) -> Resul
     crate::config::Automation::Activar.apply(&mut cfg);
     let existing = paths.config.try_exists()?;
     let plan = if existing {
-        "Conservo tus preferencias. Usa neo automatico activar para elegir el modo automático en una carpeta."
+        "Conservo tus preferencias. Usa neo automatico activar para habilitar planes, Engram y web en una carpeta."
     } else {
-        "Modo automático · planes locales, resumen de actividad en Engram y lecturas web en dominios permitidos. Cada edición y comando requiere Ctrl+Y."
+        "Seguimiento automático · planes locales, resumen de actividad en Engram y lecturas web en dominios permitidos. En el chat, F8 activa los permisos de la sesión."
     };
     let config = paths.install_config(apply, &cfg)?.replace(
         "neo instalar --aplicar",

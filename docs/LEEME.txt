@@ -1,4 +1,4 @@
-NeoCat 0.2.0
+NeoCat 0.3.0
 ============
 
 Extrae todo el ZIP. La carpeta paquetes-neo incluye las herramientas de
@@ -41,10 +41,20 @@ local de Chat Completions o configura llama-completion y los pesos GGUF.
 El ZIP no incluye modelos. Para dictar necesitas FFmpeg y pesos de Whisper.
 «neo doctor --sin-mic» muestra las rutas y los recursos disponibles.
 
-En el chat, escribe /automatico para ver el estado y /automatico activar
-si tu configuración anterior tenía desactivada la memoria o la web.
-Usa /permisos para comprobar el acceso a cada carpeta. Ctrl+Y autoriza
-una sola propuesta. Esc la rechaza. Neo usa los permisos de tu cuenta.
+Permisos automáticos
+--------------------
+Pulsa F8 o escribe /auto en el chat local. Lee el aviso y haz clic en
+Activar o pulsa Ctrl+Y. Si Neo ya te muestra una propuesta, Activar y
+aceptar la incluye. F8 vuelve al modo manual. Esc detiene la tarea.
+Al abrir otra sesión vuelves a decidir.
+
+Usa F8 en proyectos de confianza. Un programa puede borrar archivos fuera
+de la carpeta y acceder a internet con tu cuenta. Para bloquear los
+comandos, escribe /permisos archivos antes de activar F8.
+
+En modo manual, Ctrl+Y autoriza una propuesta y Esc la rechaza. Para ver
+el seguimiento, usa /automatico. Elige /automatico activar para habilitar
+planes, Engram y web en la carpeta.
 
 Con internet, prueba /web https://doc.rust-lang.org/book/ o
 /web github: engram. Con /automatico local conservas el seguimiento

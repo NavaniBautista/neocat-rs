@@ -21,7 +21,7 @@ Desde la carpeta del proyecto, usa `neo instalar --automatico --aplicar` para pr
 
 1. **Explorar.** Neo recupera el objetivo activo, prioriza hasta ocho notas locales relacionadas con la petición y, si está activado, consulta el contexto de Engram del proyecto.
 2. **Planear.** En una tarea de edición compleja el modelo local puede proponer hasta ocho tareas con sus comprobaciones. Antes debe explorar el proyecto. Si ya hay un plan, lo conserva. Una consulta o una propuesta rechazada por sí sola nunca abre un objetivo.
-3. **Actuar.** El borrador se guarda al observar la primera edición o ejecución aprobada. Cada cambio y cada comando requieren **Ctrl+Y**. El diario distingue los archivos guardados, las ediciones deshechas y los códigos de salida.
+3. **Actuar.** El borrador se guarda al observar la primera edición o ejecución aprobada. Usa **Ctrl+Y** para cada acción o [activa F8 en el chat local](manual.md#permisos-automáticos-con-f8) para autorizar las acciones de la sesión dentro del perfil elegido. El diario distingue los archivos guardados, las ediciones deshechas y los códigos de salida.
 4. **Verificar.** Una prueba fallida queda como actividad. Solo una ejecución exitosa aporta evidencia automática. Revisa `/odd` y vincula cada tarea a la evidencia que corresponda antes de cerrar.
 
 La herramienta `planificar` depende del modelo local. Para fijar el objetivo desde el principio, usa `/plan`. El plan y el diario viven fuera de tu repositorio hasta que eliges exportar. Exportar dos veces el mismo plan conserva el documento sin añadir pasos.
@@ -100,7 +100,7 @@ skills = ["~/.agents/skills", "~/.config/neo/skills"]
 
 La [interfaz de Engram](https://github.com/Gentleman-Programming/engram/blob/main/DOCS.md) recibe la clave de la carpeta mediante `--project`. Usa `/engram` para ver el contexto, `/engram teclado` o `neo engram --buscar teclado` para buscar y `/guardar Elegimos F9 para dictar` para proponer una nota. Para usar una base existente, indica una ruta absoluta en `gentleman.datos_engram` o en [`ENGRAM_DATA_DIR`](https://github.com/Gentleman-Programming/engram#readme). La clave del TOML tiene prioridad. Engram administra su propio almacenamiento y su configuración de sincronización.
 
-Con Engram instalado y activo, el modelo local puede buscar recuerdos con `memoria_buscar` y, si tu perfil permite ediciones, proponer una nota con `memoria_guardar`. Cada nota requiere permiso. La revisión independiente y los turnos en NVIDIA omiten la memoria del proyecto. Si Engram falla, Neo continúa con las notas locales.
+Con Engram instalado y activo, el modelo local puede buscar recuerdos con `memoria_buscar` y, si tu perfil permite ediciones, proponer una nota con `memoria_guardar`. El permiso de F8 incluye estas notas. En modo manual decides sobre cada una. La revisión independiente y los turnos en NVIDIA omiten la memoria del proyecto. Si Engram falla, Neo continúa con las notas locales.
 
 Con el seguimiento y Engram activos, Neo actualiza el tema `neo/actividad` con la hora, las rutas relativas y los resultados de las acciones que observó. Conserva hasta doce acciones recientes. La copia automática excluye las solicitudes, el contenido de los archivos, las notas, los argumentos de los programas y su salida de texto. Los nombres de archivo pueden ser sensibles. Si prefieres conservarlos solo en tu equipo, usa `/automatico local` antes de trabajar.
 
@@ -116,7 +116,7 @@ Si no tienes un servidor HTTP, prueba `neo revisar` con tu modelo GGUF. Es una r
 
 Selecciona en Git los archivos que quieres revisar. Comprueba `git diff --cached` y después usa `neo gga` o `/gga`. La [configuración de este proyecto](../.gga) usa [el proveedor compatible con LM Studio](https://github.com/Gentleman-Programming/gentleman-guardian-angel/blob/main/docs/providers.md) contra la API local. Para este flujo necesitas un servidor de Chat Completions disponible, aunque en el chat estés usando GGUF directo.
 
-Neo muestra los nombres preparados, solicita permiso y ejecuta `gga run --no-cache` con el modelo y la URL locales. Revisa `.gga`, `AGENTS.md` y la [configuración de GGA](https://github.com/Gentleman-Programming/gentleman-guardian-angel/blob/main/docs/configuration.md) de cada proyecto de confianza. El programa externo tiene su propio comportamiento y sus propios filtros. Neo registra evidencia si GGA confirma la aprobación, sale correctamente y el índice sigue igual. Un conjunto vacío, una revisión omitida o un cambio del índice no cuentan como aprobación.
+Neo muestra los nombres preparados y, con autorización individual o de la sesión, ejecuta `gga run --no-cache` con el modelo y la URL locales. Revisa `.gga`, `AGENTS.md` y la [configuración de GGA](https://github.com/Gentleman-Programming/gentleman-guardian-angel/blob/main/docs/configuration.md) de cada proyecto de confianza. El programa externo tiene su propio comportamiento y sus propios filtros. Neo registra evidencia si GGA confirma la aprobación, sale correctamente y el índice sigue igual. Un conjunto vacío, una revisión omitida o un cambio del índice no cuentan como aprobación.
 
 `neo gentleman --doctor` y `/gentle` solicitan ejecutar `gentle-ai doctor`. Puedes inspeccionar el inventario sin ejecutar ningún programa con `neo gentleman`.
 
@@ -139,4 +139,4 @@ neo mcp context7
 neo mcp context7 resolve-library-id '{"libraryName":"tokio","query":"Cómo aplicar timeout a una tarea"}'
 ```
 
-En la interfaz puedes escribir `/mcp context7` y `/mcp context7 query-docs {"libraryId":"/tokio-rs/tokio","query":"timeout"}` si tu catálogo admite esa biblioteca y esos parámetros. El agente en modo de edición local también puede proponer llamadas. Cada conexión requiere autorización. El servidor se inicia para esa operación y recibe solamente las herramientas solicitadas. Neo admite el catálogo paginado y resultados de texto o JSON. No conecta directamente servidores HTTP remotos.
+En la interfaz puedes escribir `/mcp context7` y `/mcp context7 query-docs {"libraryId":"/tokio-rs/tokio","query":"timeout"}` si tu catálogo admite esa biblioteca y esos parámetros. El agente en modo de edición local también puede proponer llamadas. Con F8 y el perfil `confirmar`, las llamadas permitidas pueden continuar sin otro aviso. En modo manual decides sobre cada conexión. El servidor se inicia para esa operación y recibe solamente las herramientas solicitadas. Neo admite el catálogo paginado y resultados de texto o JSON. No conecta directamente servidores HTTP remotos.

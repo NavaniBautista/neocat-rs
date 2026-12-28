@@ -158,6 +158,7 @@ neo voz transcribir muestra.wav
 | --- | --- |
 | Buscar un comando y completar el nombre | `/`, flechas y **Tab** |
 | Ayuda, modelos y diferencias de Git | **F1**, **F2**, **F4** |
+| Activar o desactivar los permisos de la sesión | **F8**, clic en **F8 Automático** o `/auto` |
 | Enviar o añadir una línea | **Enter** o **Alt+Enter**. También **Ctrl+J** para una línea |
 | Mover el cursor, borrar una palabra y limpiar | Flechas, **Ctrl+W** y **Ctrl+U** |
 | Recuperar un mensaje anterior | **↑** al principio del borrador |
@@ -206,6 +207,23 @@ Para un proyecto en Rust, `neo revisar --probar` o `/revisar --probar` propone e
 
 ## Datos y permisos
 
+### Permisos automáticos con F8
+
+Cada vez que abres Neo empiezas en modo manual. Con un modelo local y permiso de edición, pulsa **F8** o escribe `/auto`. Lee el aviso y confirma con **Ctrl+Y** o el botón **Activar**. Si Neo ya te está mostrando una propuesta, **Activar y aceptar** también la autoriza. **Esc** en ese aviso te devuelve a la propuesta original.
+
+![Aviso que explica el alcance de F8 y permite aceptar la propuesta pendiente o volver](automatico.svg)
+
+La barra muestra **F8 Auto activo** o **F8 Auto ✓** en una ventana estrecha. Neo deja una vista previa en la conversación y continúa. El permiso se limita a la sesión abierta y respeta estos ajustes.
+
+- Con `/permisos archivos` puede crear, editar, deshacer y exportar el plan. Los comandos quedan bloqueados. Con `/permisos lectura` o en modo de lectura con **Ctrl+R**, F8 queda deshabilitado.
+- Con `/permisos confirmar` también puede ejecutar programas, pruebas, Guardian Angel, el diagnóstico de Gentle AI y las herramientas MCP configuradas. **Estos programas pueden leer o borrar archivos fuera de la carpeta y acceder a la red con tu cuenta.** Usa F8 solo en proyectos de confianza.
+- Si la web está habilitada, los sitios permitidos pueden recibir consultas del modelo sin otra pregunta, incluso con la preferencia `pregunta`. Si Engram está habilitado, Neo puede guardar notas y copiar el plan. F8 conserva la lista de sitios y respeta la web apagada.
+- El envío a NVIDIA y los ajustes que amplían el acceso siempre requieren una decisión manual. El dictado espera a que revises el texto y lo envíes, incluso si configuraste `/voz mandar`.
+
+Pulsa **F8** otra vez para que Neo pregunte antes de la siguiente acción. Un programa que ya está en marcha sigue ejecutándose. Para interrumpir el turno, usa **Esc** o `neo parar`. Las ediciones ya guardadas se conservan. El permiso se apaga al interrumpir el turno, cambiar de modelo o de perfil, modificar la configuración de web o seguimiento, pasar a lectura, abrir otra conversación o salir de Neo.
+
+`/auto` controla los permisos en la interfaz. `/automatico` configura el seguimiento, Engram y la web por carpeta. Los comandos desde otra terminal y los scripts siguen sus propias reglas de confirmación.
+
 ### Lo que puede cambiar Neo
 
 `neo permisos` y `/permisos` muestran el sistema, la carpeta, el acceso observado y el perfil guardado. En Windows Neo solicita a la carpeta el [derecho de listar y crear archivos](https://learn.microsoft.com/en-us/windows/win32/fileio/file-access-rights-constants) sin escribir una prueba. Cada archivo puede tener permisos distintos. En WSL2 también cuentan los permisos de la unidad de Windows.
@@ -220,7 +238,7 @@ En el chat, subir de perfil, autorizar un dominio o activar consultas automátic
 
 Las herramientas de archivos operan dentro de la carpeta abierta, con rutas relativas. Leen texto UTF-8 de hasta 256 KiB. Se omiten enlaces, archivos con varios enlaces físicos, carpetas de compilación, archivos ocultos salvo excepciones explícitas y nombres comunes de credenciales. Los filtros de [workspace.rs](../src/workspace.rs) no detectan todos los secretos posibles. Abre una carpeta de proyecto concreta.
 
-Para editar, el fragmento original debe ser único. Neo presenta la diferencia, solicita **Ctrl+Y** y vuelve a comparar el archivo antes de guardarlo. **N** o **Esc** rechazan la propuesta. Una respuesta de voz, un clic o un **Enter** no autorizan. La lista de deshacer conserva hasta 20 ediciones nativas con sus textos completos. Un cambio de un programa externo requiere sus propias herramientas de recuperación.
+Para editar, el fragmento original debe ser único. Neo presenta la diferencia y vuelve a comparar el archivo antes de guardarlo, también con F8 activo. En modo manual, **Ctrl+Y** acepta una sola propuesta y **N** o **Esc** la rechazan. La voz, el texto pegado y **Enter** no conceden permisos. La lista de deshacer conserva hasta 20 ediciones nativas con sus textos completos. Un cambio de un programa externo requiere sus propias herramientas de recuperación.
 
 `/probar` propone `cargo test --locked`. También puedes pedir `neo ejecutar -- git status` o, desde WSL con interoperabilidad, `neo ejecutar -- powershell.exe -NoProfile -NonInteractive -Command Get-Location`. Lee el nombre del programa resuelto y los parámetros. **Los comandos y los servidores MCP se ejecutan con tus permisos de usuario.** Pueden acceder a la red, leer archivos externos y lanzar subprocesos. Neo limita el entorno heredado y el tiempo de ejecución. Estos límites no aíslan un programa del sistema operativo.
 
@@ -230,8 +248,8 @@ Para editar, el fragmento original debe ser único. Neo presenta la diferencia, 
 - NVIDIA usa una pasarela local que las reenvía a la nube. Elegir este motor requiere una decisión expresa antes de compartir datos.
 - `/web https://doc.rust-lang.org/book/` solicita una página. `/web libro de Rust` consulta DuckDuckGo Lite. `/web github: engram` busca repositorios públicos mediante la [API de GitHub](https://docs.github.com/en/rest/search/search#search-repositories). El sitio ve tu IP, la ruta y los parámetros. Evita datos personales y código privado en las búsquedas.
 - Si [GitHub limita las consultas](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#handle-rate-limit-errors-appropriately) y comunica una espera de hasta 65 segundos, Neo puede repetir la misma lectura automática una vez por turno. Pulsa **Esc** para cancelar. Una solicitud que necesitó tu confirmación termina al recibir el límite. Para leer estos plazos se necesita curl 7.84 o posterior.
-- Con `/internet automatico` las frases de una línea «Busca en internet …», «Busca en GitHub …» y «Resume https://…» consultan la fuente antes de que responda el modelo local. Si el modelo agrega datos, Neo muestra la dirección y pide permiso. Las verificaciones de privacidad cubren patrones habituales de credenciales y rutas. Revisa lo que compartes.
-- `/internet pregunta` pide permiso por cada solicitud. `/internet apagado` retira esa herramienta del modelo. `/internet permitir ejemplo.org` y `/internet bloquear ejemplo.org` ajustan la lista de esta carpeta. No incluyen subdominios ni activan por sí solos la web. Consulta la lista efectiva con `neo internet`.
+- Con `/internet automatico` las frases de una línea «Busca en internet …», «Busca en GitHub …» y «Resume https://…» consultan la fuente antes de que responda el modelo local. Si el modelo agrega datos, Neo muestra la dirección y pide permiso salvo que hayas activado F8. Las verificaciones de privacidad cubren patrones habituales de credenciales y rutas. Revisa lo que compartes.
+- `/internet pregunta` pide permiso por cada solicitud en modo manual. `/internet apagado` retira esa herramienta del modelo. `/internet permitir ejemplo.org` y `/internet bloquear ejemplo.org` ajustan la lista de esta carpeta. No incluyen subdominios ni activan por sí solos la web. Consulta la lista efectiva con `neo internet`.
 - El agente puede consultar la web en edición y consulta locales. La revisión y los turnos de NVIDIA carecen de esta herramienta. La preferencia web no controla la pasarela de NVIDIA, los programas autorizados, los servidores MCP, las descargas de instalación ni las conexiones de las integraciones externas.
 - El lector usa [curl](https://curl.se/docs/manpage.html) sobre HTTPS, comprueba el dominio exacto, admite texto de hasta 1 MiB y sigue hasta tres redirecciones HTTPS dentro del mismo dominio. No ejecuta JavaScript. Si DuckDuckGo solicita verificación, usa una URL pública o busca en GitHub. Neo evita reenviar tu consulta a un segundo proveedor por su cuenta.
 

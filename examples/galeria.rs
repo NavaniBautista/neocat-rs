@@ -3,7 +3,7 @@ use neocat_rs::{
     ui::{brand, cat, svg},
 };
 use std::{fmt::Write, fs};
-fn main() -> std::io::Result<()> {
+fn main() -> anyhow::Result<()> {
     use Mood::*;
     fs::create_dir_all("target")?;
     let mut grid = String::from(
@@ -22,11 +22,12 @@ fn main() -> std::io::Result<()> {
     grid.push_str("</svg>");
     fs::write("target/gestos.svg", grid)?;
     use neocat_rs::{
-        agent::Permission,
+        agent::{Permission, PermissionKind},
         config::Config,
         store::{Journal, Project},
         ui::{
             app::{App, Kind, Overlay},
+            screen::Hit,
             view::view,
         },
     };
@@ -50,6 +51,7 @@ fn main() -> std::io::Result<()> {
     app.message = "Esperando tu decisión".into();
     let (reply, _) = tokio::sync::oneshot::channel();
     app.panel = Some(Overlay::Consent(Permission {
+        kind: PermissionKind::File,
         title: "¿Guardo este cambio?".into(),
         detail: "Editar saludo.txt\n@@ línea 1 @@\n-Buenas noches, Sol.\n+Buenas noches, Luna."
             .into(),
@@ -62,6 +64,15 @@ fn main() -> std::io::Result<()> {
             svg::terminal(&f, "Neo propone una edición"),
         )?;
     }
+    app.hit(Hit::Auto)?;
+    for (w, h) in [(112, 30), (80, 24), (36, 15), (25, 10)] {
+        let f = view(&app, w, h, false);
+        fs::write(
+            format!("target/auto-{w}.svg"),
+            svg::terminal(&f, "Activar los permisos automáticos desde una propuesta"),
+        )?;
+    }
+    app.hit(Hit::Close)?;
     app.panel = None;
     app.mood = Mood::Happy;
     app.message = "Turno terminado".into();
@@ -82,6 +93,7 @@ fn main() -> std::io::Result<()> {
         for (src, dest) in [
             ("home-120", "inicio"),
             ("permiso-112", "permiso"),
+            ("auto-112", "automatico"),
             ("chat-80", "resultado"),
         ] {
             fs::copy(format!("target/{src}.svg"), format!("docs/{dest}.svg"))?;

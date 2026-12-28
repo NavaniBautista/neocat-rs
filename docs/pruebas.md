@@ -8,6 +8,7 @@
 | --- | --- |
 | [main.rs](../src/main.rs) y [cli.rs](../src/cli.rs) | Comandos, diagnóstico, permisos de consola y eventos |
 | [agent.rs](../src/agent.rs) | Turnos, herramientas, revisión y canales de autorización de un solo uso |
+| [automatic.rs](../src/ui/app/automatic.rs) | Permisos de F8, alcance por tipo de acción y vuelta al modo manual |
 | [model.rs](../src/model.rs) | Chat Completions, eventos SSE, llamadas a herramientas, Qwen en GGUF y pasarela opcional |
 | [access.rs](../src/access.rs) | Perfiles de carpeta, diagnósticos de acceso y rutas de unidades de Windows en WSL |
 | [workspace.rs](../src/workspace.rs) | Propuestas, validación y deshacer sobre [Linux](../src/workspace/linux.rs) y [Windows](../src/workspace/windows.rs) |
@@ -19,7 +20,7 @@
 | [ui](../src/ui) | Editor, vistas, teclado, ratón, animación y representación de celdas |
 | [process.rs](../src/process.rs), [web.rs](../src/web.rs) y [browse.rs](../src/agent/browse.rs) | Procesos acotados, lecturas HTTPS, dominios, consentimiento y fuentes de cada turno |
 
-Una petición genera un trabajo. El motor comunica estados, texto, propuestas y resultados mediante eventos. La consola y la interfaz usan el mismo motor. Cuando hace falta permiso, una propuesta incluye su propio canal de respuesta. Un rechazo finaliza esa propuesta y el texto dictado queda fuera de ese canal.
+Una petición genera un trabajo. El motor comunica estados, texto, propuestas y resultados mediante eventos. La consola y la interfaz usan el mismo motor. Cuando hace falta permiso, una propuesta incluye su propio canal de respuesta. Un rechazo finaliza esa propuesta y el texto dictado queda fuera de ese canal. Solo la interfaz interactiva conserva el permiso de F8 en memoria. El motor clasifica cada propuesta por tipo. Después de dibujar la vista previa y procesar las teclas pendientes, la interfaz comprueba de nuevo el perfil antes de responder por el canal de esa propuesta.
 
 La terminal dibuja dos píxeles verticales por celda. Las formas de 41 × 36 y 21 × 18 tienen dibujos independientes. Una tercera representación usa seis columnas de texto. El programa conserva la vista anterior y solo escribe las filas que cambiaron. El editor mueve el cursor por grupos de caracteres, incluidos acentos y emojis compuestos.
 
@@ -39,7 +40,7 @@ cargo build --locked --release
 - [Archivos](../tests/archivos.rs) comprueba rutas protegidas, enlaces, escrituras concurrentes y restauración.
 - [Agente](../tests/agente.rs) usa procesos controlados de Linux para comprobar rechazo y aprobación, resultados fallidos, cambios del índice, Engram, MCP, consultas web, ODD y revisión con Cargo. Incluye reintentos de memoria sin copiar contenido, límites en consultas automáticas y propuestas de planes tras explorar.
 - [Consola](../tests/cli.rs) comprueba preferencias por carpeta, configuración no destructiva, paquetes alterados, silencio y recuperación entre procesos.
-- [Terminal](../tests/terminal.rs) inicia el binario real en una pseudoterminal Linux. Simula teclas, ratón, pegado delimitado y cambios de tamaño. Comprueba que un permiso no se acepte con texto pegado ni con Enter.
+- [Terminal](../tests/terminal.rs) inicia el binario real en una pseudoterminal Linux. Simula teclas, ratón, pegado delimitado y cambios de tamaño. Comprueba que un permiso no se acepte con texto pegado ni con Enter. Con un modelo de prueba recorre dos ediciones, dos comandos, la reversión de un cambio, la interrupción con Esc y la vuelta al modo manual durante un turno. También cubre el botón con ratón, dominios permitidos y notas mediante procesos de prueba.
 - [Vistas](../tests/vistas.rs) verifica tamaños desde ventanas mínimas hasta 220 × 60, el indicador de seguimiento, la posición del cursor, los permisos, el modo monocromo y el movimiento reducido.
 
 ## Servicios reales en Windows y Linux
@@ -58,7 +59,7 @@ La [prueba de la integración en los dos sistemas](https://github.com/NavaniBaut
 
 ## Pruebas optativas con recursos locales
 
-En Linux hay otras cinco pruebas optativas. Los modelos deben estar en las rutas predeterminadas de [config.rs](../src/config.rs). El archivo de voz usado es el [ejemplo es-mx.wav de Azure-Samples](https://github.com/Azure-Samples/cognitive-services-speech-sdk/blob/master/samples/java/jre/console/es-mx.wav). La prueba de GGA necesita la copia de su versión fijada descrita en [instalación sin conexión](gentleman.md#instalar-solo-lo-que-necesites). Ninguno de estos materiales forma parte del repositorio.
+En Linux hay otras seis pruebas optativas. Los modelos deben estar en las rutas predeterminadas de [config.rs](../src/config.rs). El archivo de voz usado es el [ejemplo es-mx.wav de Azure-Samples](https://github.com/Azure-Samples/cognitive-services-speech-sdk/blob/master/samples/java/jre/console/es-mx.wav). La prueba de GGA necesita la copia de su versión fijada descrita en [instalación sin conexión](gentleman.md#instalar-solo-lo-que-necesites). Ninguno de estos materiales forma parte del repositorio.
 
 ```sh
 export NEO_PRUEBA_WAV=/ruta/absoluta/es-mx.wav
@@ -71,6 +72,7 @@ cargo test --locked --release --test cli --test terminal -- --ignored --test-thr
 | `reconoce_espanol_de_mexico` | La transcripción de las dos preguntas de la muestra coincide después de normalizar puntuación y mayúsculas. |
 | `dictado_desde_f9_y_retirada_desde_shift_f9` | En una pseudoterminal se inyecta PCM en lugar del dispositivo físico. Whisper devuelve un borrador editable y Shift+F9 lo retira sin crear un turno. |
 | `qwen_propone_edita_y_deshace_en_la_terminal_real` | El GGUF de Qwen3.6 propone un cambio concreto. La prueba revisa la diferencia antes de autorizar y comprueba el contenido final y el restaurado. Una respuesta distinta del modelo puede hacer que la prueba falle. |
+| `qwen_edita_y_deshace_con_un_solo_permiso_de_sesion` | Activa F8 con el perfil de archivos y la web apagada. Comprueba la vista previa, el cambio de Qwen y la restauración sin otra confirmación. |
 | `qwen_planifica_edita_y_conserva_dos_tareas_pendientes` | Qwen explora, propone dos tareas y edita un saludo con autorización. Tras deshacer y salir, el diario conserva las dos acciones y las tareas siguen pendientes de evidencia. |
 | `instala_una_copia_local_y_la_conserva` | SHA-256 de GGA, segunda instalación sin sobrescritura y precedencia de la ruta configurada. |
 

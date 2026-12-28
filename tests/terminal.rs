@@ -44,6 +44,36 @@ impl Session {
     fn new(args: &[&str]) -> Self {
         Self::with(args, |_, _| {})
     }
+    // A deterministic model makes proposals. The actual terminal, worker,
+    // file operations, commands and journal still belong to the real binary.
+    fn scripted(steps: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        Self::with(&["--modelo", "gguf", "--sin-animacion"], |dir, _| {
+            let program = dir.join("modelo");
+            let script = format!(
+                r#"#!/bin/sh
+set -eu
+step=0
+if [ -f "$0.step" ]; then read -r step < "$0.step"; fi
+step=$((step + 1))
+echo "$step" > "$0.step"
+case "$step" in
+{steps}
+*) echo 'Fin del recorrido' ;;
+esac
+"#
+            );
+            fs::write(&program, script).unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+            let mut cfg = neocat_rs::config::Config::default();
+            cfg.modelo.binario = program;
+            cfg.modelo.pesos = dir.join("modelo.gguf");
+            fs::write(&cfg.modelo.pesos, "").unwrap();
+            cfg.web.modo = neocat_rs::config::Internet::Apagado;
+            fs::create_dir(dir.join("config")).unwrap();
+            fs::write(dir.join("config/neo.toml"), toml::to_string(&cfg).unwrap()).unwrap();
+        })
+    }
     fn with(args: &[&str], prepare: impl FnOnce(&std::path::Path, &mut Command)) -> Self {
         let dir = std::env::temp_dir().join(format!("interfaz-{}", unique()));
         fs::create_dir_all(dir.join("proyecto")).unwrap();
@@ -76,6 +106,12 @@ impl Session {
     fn send(&mut self, keys: &str) {
         self.buf.clear();
         self.master.write_all(keys.as_bytes()).unwrap();
+    }
+    fn enable_auto(&mut self) {
+        self.send("\x1b[19~");
+        self.see("Automático para esta sesión");
+        self.send("\x19");
+        self.see("F8 Auto activo");
     }
     fn drain(&mut self) {
         let mut buf = [0u8; 65536];
@@ -126,6 +162,220 @@ impl Session {
             .path();
         serde_json::from_slice(&fs::read(project.join("diario.json")).unwrap()).unwrap()
     }
+}
+
+#[test]
+fn f8_desde_una_propuesta_cubre_ediciones_y_comandos_hasta_apagarlo() {
+    let mut s = Session::scripted(
+        r#"
+1) echo '{"herramienta":"crear","argumentos":{"ruta":"nota.txt","contenido":"Sol"}}' ;;
+2) echo '{"herramienta":"editar","argumentos":{"ruta":"nota.txt","original":"Sol","nuevo":"Luna"}}' ;;
+3) echo '{"herramienta":"ejecutar","argumentos":{"argv":["touch","prueba"]}}' ;;
+4) echo '{"herramienta":"ejecutar","argumentos":{"argv":["cat","nota.txt"]}}' ;;
+"#,
+    );
+    let file = s.dir.join("proyecto/nota.txt");
+    s.see("Hola, soy Neo.");
+    s.send("Cambia la nota y comprueba el resultado\r");
+    s.see("¿Guardo este cambio?");
+    s.see("F8 Automático");
+    s.send("\x1b[19~");
+    s.see("También aceptaré la propuesta");
+    s.send("\x1b[200~\x19sí\r\x1b[201~\rn");
+    s.see("Autorizar una vez");
+    assert!(!file.exists());
+    s.enable_auto();
+    s.see("Fin del recorrido");
+    for preview in [
+        "Crear nota.txt",
+        "Editar nota.txt",
+        "$ touch prueba",
+        "$ cat nota.txt",
+    ] {
+        s.see(preview);
+    }
+    assert!(!s.buf.contains("Autorizar una vez"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Luna");
+    assert!(s.dir.join("proyecto/prueba").is_file());
+    let j = s.journal();
+    assert_eq!(j.changes.len(), 2);
+    assert_eq!(
+        j.history[0]
+            .activity
+            .iter()
+            .filter(|s| s.contains("salida 0"))
+            .count(),
+        2
+    );
+    s.send("/deshacer\r");
+    s.see("Deshice el último cambio");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Sol");
+    s.send("\x1b[19~");
+    s.see("F8 Automático");
+    s.send("/deshacer\r");
+    s.see("¿Deshago este cambio?");
+    s.send("n");
+    s.see("No ejecuté esa propuesta.");
+    assert!(file.exists());
+    s.exit();
+}
+
+#[test]
+fn f8_a_mitad_del_turno_devuelve_la_siguiente_propuesta_a_modo_manual() {
+    let mut s = Session::scripted(
+        r#"
+1) echo '{"herramienta":"crear","argumentos":{"ruta":"uno","contenido":"listo"}}' ;;
+2) for i in $(seq 1 400); do [ ! -f "$0.continuar" ] || break; sleep 0.02; done
+   [ -f "$0.continuar" ] || exit 1
+   echo '{"herramienta":"ejecutar","argumentos":{"argv":["touch","dos"]}}' ;;
+"#,
+    );
+    s.see("Hola, soy Neo.");
+    s.enable_auto();
+    s.send("Haz las dos acciones\r");
+    s.see("Guardado · uno");
+    s.send("\x1b[19~");
+    s.see("Esc  Detener");
+    fs::write(s.dir.join("modelo.continuar"), "").unwrap();
+    s.see("¿Ejecuto este comando una vez?");
+    s.see("$ touch dos");
+    s.send("n");
+    s.see("No ejecuté esa propuesta.");
+    assert!(s.dir.join("proyecto/uno").exists());
+    assert!(!s.dir.join("proyecto/dos").exists());
+    s.exit();
+}
+
+#[test]
+fn auto_por_comando_exige_confirmacion_y_no_acepta_preferencias() {
+    let mut s = Session::new(&["--sin-animacion"]);
+    s.see("Hola, soy Neo.");
+    s.send("/auto\r");
+    s.see("Automático para esta sesión");
+    s.send("\x1b[200~\x19\x1b[201~\r");
+    s.send("\x19");
+    s.see("F8 Auto activo");
+    s.send("/internet permitir ejemplo.org\r");
+    s.see("¿Guardo esta preferencia para la carpeta?");
+    assert!(!s.buf.contains("F8 Automático"));
+    s.send("n");
+    s.see("No ejecuté esa propuesta.");
+    assert!(s.journal().dominios.is_empty());
+    s.send("/automatico local\r");
+    s.see("Autorizar una vez");
+    s.send("\x19");
+    s.see("Web · apagada");
+    s.see("F8 Automático");
+    s.exit();
+}
+
+#[test]
+fn auto_con_raton_respeta_los_dominios_y_usa_engram_hasta_cambiar_de_sesion() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut s = Session::with(&["--sin-animacion"], |dir, _| {
+        let stub = |name: &str, script: &str| {
+            let path = dir.join(name);
+            fs::write(&path, format!("#!/bin/sh\nset -eu\n{script}")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        };
+        let mut cfg = neocat_rs::config::Config::default();
+        cfg.gentleman.engram = true;
+        cfg.gentleman.bin_engram = stub(
+            "engram",
+            r#"
+            [ "$1" = save ] && [ "$4" = --project ] || exit 1
+            echo "$3" > nota
+        "#,
+        );
+        cfg.web.bin_curl = stub(
+            "curl",
+            r#"
+            for url; do :; done
+            echo "$url" >> visitas
+            printf 'Página de prueba\n200\ntext/plain'
+        "#,
+        );
+        fs::create_dir(dir.join("config")).unwrap();
+        fs::write(dir.join("config/neo.toml"), toml::to_string(&cfg).unwrap()).unwrap();
+    });
+    s.see("Hola, soy Neo.");
+    s.send("\x1b[<0;19;29M");
+    s.see("Automático para esta sesión");
+    s.see("guardar notas y planes en Engram");
+    s.send("\x1b[<0;51;28M");
+    s.see("F8 Auto activo");
+    s.send("/web https://docs.rs/serde/\r");
+    s.see("GET https://docs.rs/serde/");
+    s.see("Página de prueba");
+    s.send("/web https://ejemplo.org/\r");
+    s.see("fuera de la lista");
+    s.send("/guardar Usamos Rust\r");
+    s.see("Recuerdo guardado en Engram");
+    s.send("/nueva\r");
+    s.see("F8 Automático");
+    s.send("/guardar Otro dato\r");
+    s.see("¿Guardo esta nota en Engram?");
+    s.send("n");
+    s.see("No ejecuté esa propuesta.");
+    s.exit();
+    let project = s.dir.join("proyecto");
+    assert_eq!(
+        fs::read_to_string(project.join("visitas")).unwrap(),
+        "https://docs.rs/serde/\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("nota")).unwrap(),
+        "Usamos Rust\n"
+    );
+}
+
+#[test]
+fn esc_detiene_el_turno_automatico_y_desactiva_el_permiso() {
+    let mut s = Session::scripted(
+        r#"
+1) echo '{"herramienta":"ejecutar","argumentos":{"argv":["sleep","30"]}}' ;;
+2) echo '{"herramienta":"crear","argumentos":{"ruta":"pendiente","contenido":"no"}}' ;;
+"#,
+    );
+    s.see("Hola, soy Neo.");
+    s.enable_auto();
+    s.send("Espera y crea el archivo\r");
+    s.see("Ejecutando el comando autorizado");
+    s.send("\x1b");
+    s.see("Turno interrumpido");
+    s.see("F8 Automático");
+    assert!(!s.dir.join("proyecto/pendiente").exists());
+    assert!(s.journal().history.is_empty());
+    s.exit();
+}
+
+#[test]
+#[ignore = "Requiere llama-completion y los pesos locales de Qwen3.6"]
+fn qwen_edita_y_deshace_con_un_solo_permiso_de_sesion() {
+    let mut s = Session::with(&["--modelo", "gguf", "--sin-animacion"], |dir, _| {
+        fs::write(dir.join("proyecto/saludo.txt"), "Buenas noches, Sol.\n").unwrap();
+        fs::create_dir(dir.join("config")).unwrap();
+        fs::write(
+            dir.join("config/neo.toml"),
+            "permisos='archivos'\n[web]\nmodo='apagado'\n",
+        )
+        .unwrap();
+    });
+    let file = s.dir.join("proyecto/saludo.txt");
+    s.see("Hola, soy Neo.");
+    s.enable_auto();
+    s.send("\x1b[200~Usa leer para consultar saludo.txt. Después usa editar para cambiar únicamente Sol por Luna en ese archivo. Al guardar responde solo Listo.\x1b[201~\r");
+    s.see_for("Turno terminado", 900);
+    s.see("Editar saludo.txt");
+    assert!(!s.buf.contains("Autorizar una vez"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Buenas noches, Luna.\n");
+    s.send("/deshacer\r");
+    s.see("Deshice el último cambio");
+    assert!(!s.buf.contains("Autorizar una vez"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Buenas noches, Sol.\n");
+    s.exit();
+    assert!(s.journal().changes.is_empty());
 }
 
 #[test]

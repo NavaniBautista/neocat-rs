@@ -10,7 +10,7 @@
   <a href="src/ui/cat.rs">Dibujo de Neo</a>
 </p>
 
-**Neo es tu gato programador.** Abre una carpeta, dile qué quieres cambiar y mira cómo sigue la tarea. Cuando necesita tu decisión, levanta la pata y te enseña la propuesta. Puedes aceptarla una vez, rechazarla o detener el turno.
+**Neo es tu gato programador.** Abre una carpeta, dile qué quieres cambiar y mira cómo sigue la tarea. Cuando levanta la pata, puedes autorizar un cambio con **Ctrl+Y** o pulsar **F8 Automático** para que continúe sin interrumpirte en cada paso.
 
 NeoCat funciona en **Linux, WSL2 y Windows**. El agente, el editor y el dibujo están escritos en Rust. El modelo predeterminado es Qwen3.6 local y el dictado en español se procesa en tu equipo. Puedes activar el seguimiento de tareas, la memoria de Engram y las consultas web por proyecto.
 
@@ -32,6 +32,14 @@ Para compilar la versión con voz, sigue la [preparación de tu sistema](docs/ma
 cargo install --locked --path .
 neo --version
 ```
+
+## Un permiso para toda la sesión
+
+En un proyecto de confianza, pulsa **F8 Automático** o escribe `/auto`. Revisa el alcance y haz clic en **Activar** o pulsa **Ctrl+Y**. Si ya estás viendo una propuesta, **Activar y aceptar** la incluye. Prueba el botón con `neo demo` sin tocar archivos.
+
+Con **F8 Auto activo**, Neo muestra los cambios y ejecuta las acciones que permite la carpeta. **F8** vuelve al modo manual sin detener el turno. **Esc** detiene la tarea y apaga el permiso. Al abrir otra sesión vuelves al modo manual.
+
+**Los comandos pueden modificar archivos fuera del proyecto y usar internet con tu cuenta.** Si solo quieres automatizar ediciones, elige `/permisos archivos` antes de activar F8. Consulta el [alcance de F8](docs/manual.md#permisos-automáticos-con-f8) para la web, Engram y las herramientas externas.
 
 ## Activar la memoria y las consultas web
 
@@ -57,13 +65,14 @@ Dentro de Neo prueba «Busca en GitHub engram», «Busca en internet novedades d
 ## Un cambio de principio a fin
 
 1. Pulsa **F9**, di «En saludo.txt cambia Sol por Luna» y vuelve a pulsar **F9**. Revisa el texto y pulsa **Enter**.
-2. Neo lee el archivo y propone el cambio. **Ctrl+Y** autoriza esa propuesta una sola vez. El dictado nunca acepta permisos.
+2. Neo lee el archivo y propone el cambio. En modo manual, **Ctrl+Y** autoriza esa propuesta una sola vez. El dictado nunca acepta permisos.
 3. Usa **F4** para ver las diferencias de Git. Con `/deshacer` puedes revisar y revertir la última edición de Neo si el archivo sigue intacto.
 
 ![Neo enseña el cambio de Sol por Luna y espera tu decisión](docs/permiso.svg)
 
 | Quiero… | Uso |
 | --- | --- |
+| Activar o quitar los permisos automáticos de esta sesión | **F8** o `/auto` |
 | Consultar sin darle herramientas de escritura al modelo | **Ctrl+R** o `/consulta` seguido de la pregunta |
 | Elegir el modelo o cambiar el razonamiento local | **F2** o **Ctrl+T** |
 | Dictar, cancelar o retirar un dictado intacto | **F9** o **Shift+F9** |
@@ -88,7 +97,7 @@ neo instalar --gentleman
 neo instalar --gentleman --aplicar
 ```
 
-El último comando solo instala las herramientas. Si ya usaste `neo instalar --automatico --aplicar`, puedes omitirlo. Para dejar de usar la web, Engram y el seguimiento en esta carpeta, escribe `/automatico apagar`. Cada edición y cada comando requieren una autorización de un solo uso. El modelo local nunca cambia a NVIDIA por su cuenta.
+El último comando solo instala las herramientas. Si ya usaste `neo instalar --automatico --aplicar`, puedes omitirlo. Para dejar de usar la web, Engram y el seguimiento en esta carpeta, escribe `/automatico apagar`. El modelo local nunca cambia a NVIDIA por su cuenta.
 
 ## El gato cuenta lo que pasa
 

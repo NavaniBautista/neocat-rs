@@ -49,6 +49,8 @@ pub enum Hit {
     Think,
     Web,
     Tracking,
+    Auto,
+    EnableAuto,
     Read,
     Stop,
     Close,

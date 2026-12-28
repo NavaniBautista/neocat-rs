@@ -164,7 +164,7 @@ fn rights(path: &Path) -> String {
 
 pub fn report(c: &Config, p: &Project) -> String {
     format!(
-        "Sistema · {}\nCarpeta · {}\n{}\nPerfil · {}\nWeb · {}\n\n/permisos lectura    Consultar el proyecto.\n/permisos archivos   También crear, editar y deshacer.\n/permisos confirmar  También proponer comandos, GGA y MCP.\n\nCtrl+Y autoriza una sola propuesta. Esc la rechaza. Los comandos pueden acceder a archivos fuera de la carpeta y a la red con tu cuenta.\n\n/internet controla la web. Los perfiles conservan el historial y las integraciones de lectura que hayas configurado.",
+        "Sistema · {}\nCarpeta · {}\n{}\nPerfil · {}\nWeb · {}\n\n/permisos lectura    Consultar el proyecto.\n/permisos archivos   También crear, editar y deshacer.\n/permisos confirmar  También proponer comandos, GGA y MCP.\n\nEn modo manual, Ctrl+Y autoriza una sola propuesta y Esc la rechaza. Los comandos pueden acceder a archivos fuera de la carpeta y a la red con tu cuenta.\n\n/internet controla la web. Los perfiles conservan el historial y las integraciones de lectura que hayas configurado.",
         platform(),
         p.root.display(),
         rights(&p.root),
@@ -218,7 +218,7 @@ impl Setting {
             }
             Self::Domain { allow: false, .. } => "Bloquearé este dominio en esta carpeta.",
             Self::Automation(Automation::Activar) => {
-                "Neo podrá consultar sitios permitidos con tus palabras, preparar planes y actualizar el resumen de Engram con rutas relativas y resultados. Cada cambio de archivos y cada comando seguirá pidiendo permiso."
+                "Neo podrá consultar sitios permitidos con tus palabras, preparar planes y actualizar el resumen de Engram con rutas relativas y resultados. Los permisos automáticos de F8 se activan por separado."
             }
             Self::Automation(Automation::Local) => {
                 "Guardaré los planes y la actividad solo en el equipo. Apagaré las consultas web y la conexión con Engram para esta carpeta."
@@ -227,16 +227,16 @@ impl Setting {
                 "Detendré el seguimiento, las consultas web y la conexión con Engram. Conservaré los planes y las notas que ya guardaste."
             }
             Self::Web(Internet::Automatico) => {
-                "Web automática. Podré enviar tus términos a los sitios permitidos. Si el modelo agrega datos, te preguntaré."
+                "Web automática. Podré enviar tus términos a los sitios permitidos. Si el modelo agrega datos, te preguntaré en modo manual."
             }
             Self::Web(Internet::Pregunta) => "Pediré autorización para cada consulta web.",
             Self::Web(Internet::Apagado) => "Apagaré las consultas web para esta carpeta.",
             Self::Profile(Profile::Lectura) => "Solo podré consultar archivos.",
             Self::Profile(Profile::Archivos) => {
-                "Perfil archivos. Podré proponerte crear, editar y deshacer cambios dentro del proyecto. Cada propuesta seguirá necesitando Ctrl+Y."
+                "Perfil archivos. Podré proponerte crear, editar y deshacer cambios dentro del proyecto. Empezarás en modo manual."
             }
             Self::Profile(Profile::Confirmar) => {
-                "Perfil confirmar. Podré proponer ediciones y ejecutar comandos, GGA y servidores MCP con tu cuenta. Los programas pueden salir de la carpeta y acceder a la red. Cada propuesta seguirá necesitando Ctrl+Y."
+                "Perfil confirmar. Podré proponer ediciones y ejecutar comandos, GGA y servidores MCP con tu cuenta. Los programas pueden salir de la carpeta y acceder a la red. Empezarás en modo manual."
             }
         }.into()
     }
@@ -284,7 +284,7 @@ pub fn automation_report(c: &Config, j: &Journal) -> String {
             text.push_str(line);
         }
     }
-    text.push_str("\n\n/automatico activar  Planes, Engram y web\n/automatico local    Solo planes y memoria local\n/automatico apagar   Detener las tres funciones\n/internet            Ajustar la web\n\nCtrl+Y autoriza una sola edición o comando.");
+    text.push_str("\n\n/automatico activar  Planes, Engram y web\n/automatico local    Solo planes y memoria local\n/automatico apagar   Detener las tres funciones\n/internet            Ajustar la web\n\nEn el chat, F8 controla los permisos de la sesión.");
     if missing {
         text.push_str(
             "\n\nPara instalar Engram desde la terminal\nneo instalar --gentleman engram --aplicar",

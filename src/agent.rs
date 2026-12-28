@@ -87,7 +87,19 @@ pub enum Job {
     },
     Demo(String),
 }
+/// Only the code that prepares an operation can classify it. Titles, model
+/// output and translated labels are never used to decide what to authorize.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PermissionKind {
+    Manual,
+    File,
+    Program,
+    Memory,
+    Web,
+    Demo,
+}
 pub struct Permission {
+    pub kind: PermissionKind,
     pub title: String,
     pub detail: String,
     pub reply: oneshot::Sender<bool>,
@@ -127,8 +139,12 @@ impl Sink {
         self.send(Event::State(m, s.into()))
     }
     async fn confirm(&self, title: &str, detail: &str) -> Result<()> {
+        self.request(PermissionKind::Manual, title, detail).await
+    }
+    async fn request(&self, kind: PermissionKind, title: &str, detail: &str) -> Result<()> {
         let (reply, wait) = oneshot::channel();
         self.send(Event::Approval(Permission {
+            kind,
             title: clean(title),
             detail: clean(detail),
             reply,
@@ -303,7 +319,8 @@ async fn save_note(c: &Config, p: &Project, note: &str, sink: &Sink) -> Result<S
         !note.trim().is_empty() && note.len() <= 3000 && clean(note) == note,
         "Usa una nota de hasta 3000 bytes sin controles."
     );
-    sink.confirm(
+    sink.request(
+        PermissionKind::Memory,
         "¿Guardo esta nota en Engram?",
         &format!("Proyecto · {}\n\n{note}", p.key),
     )
@@ -359,8 +376,12 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
                 .context("No tengo ediciones que deshacer en esta carpeta.")?;
             let w = Workspace::new(&p.root)?;
             let proposal = Proposal::undo(change);
-            sink.confirm("¿Deshago este cambio?", &proposal.preview())
-                .await?;
+            sink.request(
+                PermissionKind::File,
+                "¿Deshago este cambio?",
+                &proposal.preview(),
+            )
+            .await?;
             w.apply(&proposal)?;
             sink.send(Event::Undone)?;
             Ok(format!("Deshice el último cambio en {}.", change.path))
@@ -423,7 +444,8 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
             } else {
                 w.create(&path, &doc)?
             };
-            sink.confirm(
+            sink.request(
+                PermissionKind::File,
                 "¿Guardo el documento ODD en el proyecto?",
                 &proposal.preview(),
             )
@@ -444,7 +466,8 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
                 text.len() <= 48000,
                 "El documento excede 48 000 bytes. Guarda solo la decisión importante con /guardar."
             );
-            sink.confirm(
+            sink.request(
+                PermissionKind::Memory,
                 "¿Copio este documento a Engram?",
                 &format!("Proyecto · {}\nTema · {topic}\n\n{text}", p.key),
             )
@@ -477,7 +500,7 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
                 .filter_map(|l| l.split_once('\t').map(|(_, name)| name))
                 .collect::<Vec<_>>()
                 .join("\n");
-            sink.confirm("¿Ejecuto Guardian Angel?", &format!("gga run --no-cache\nGGA lee .gga y AGENTS.md. Usa solo una configuración de confianza.\nModelo solicitado · {} en {}\n\nArchivos preparados en Git\n{files}",c.modelo.nombre,c.modelo.url)).await?;
+            sink.request(PermissionKind::Program, "¿Ejecuto Guardian Angel?", &format!("gga run --no-cache\nGGA lee .gga y AGENTS.md. Usa solo una configuración de confianza.\nModelo solicitado · {} en {}\n\nArchivos preparados en Git\n{files}",c.modelo.nombre,c.modelo.url)).await?;
             sink.state(Mood::Test, "Guardian Angel")?;
             ensure!(
                 staged(p).await? == before,
@@ -501,7 +524,8 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
             Ok(out.summary())
         }
         Job::GentleDoctor => {
-            sink.confirm(
+            sink.request(
+                PermissionKind::Program,
                 "¿Consulto Gentle AI?",
                 "gentle-ai doctor\nEl diagnóstico usa el binario de tu equipo.",
             )
@@ -537,7 +561,7 @@ async fn dispatch(c: &Config, p: &Project, j: &Journal, job: Job, sink: &Sink) -
             tokio::time::sleep(Duration::from_millis(700)).await;
             sink.state(Mood::Type, "Demostración · preparando un cambio")?;
             tokio::time::sleep(Duration::from_millis(550)).await;
-            sink.confirm("Ensayo · ¿aceptas este cambio ficticio?","No se tocará ningún archivo.\n\nEditar src/saludo.rs\n-    println!(\"Hola\");\n+    println!(\"Hola, Neo\");").await?;
+            sink.request(PermissionKind::Demo, "Ensayo · ¿aceptas este cambio ficticio?","No se tocará ningún archivo.\n\nEditar src/saludo.rs\n-    println!(\"Hola\");\n+    println!(\"Hola, Neo\");").await?;
             sink.state(Mood::Test, "Demostración · comprobando el saludo")?;
             tokio::time::sleep(Duration::from_millis(600)).await;
             Ok(format!(
@@ -655,7 +679,7 @@ async fn execute(
     } else {
         ""
     };
-    sink.confirm("¿Ejecuto este comando una vez?", &format!("$ {line}\n\nPrograma · {program}\nCarpeta · {}\nSe ejecutará con tus permisos de usuario, con acceso a tus archivos y a la red. Límite de 120 s.{note}",p.root.display())).await?;
+    sink.request(PermissionKind::Program, "¿Ejecuto este comando una vez?", &format!("$ {line}\n\nPrograma · {program}\nCarpeta · {}\nSe ejecutará con tus permisos de usuario, con acceso a tus archivos y a la red. Límite de 120 s.{note}",p.root.display())).await?;
     sink.state(Mood::Test, "Ejecutando el comando autorizado")?;
     let result = process::capture(command, 120, 16000).await?;
     let report = result.summary();
@@ -683,7 +707,7 @@ async fn call_mcp(
 ) -> Result<String> {
     let def = gentle::allowed_server(c, server, tool)?;
     let name = tool.unwrap_or("tools/list");
-    sink.confirm("¿Conecto esta herramienta MCP?",&format!("Servidor · {server}\nPrograma · {}\nAcción · {name}\n{}\nEl servidor puede usar tus archivos o la red.",def.programa.display(),serde_json::to_string_pretty(args)?)).await?;
+    sink.request(PermissionKind::Program, "¿Conecto esta herramienta MCP?",&format!("Servidor · {server}\nPrograma · {}\nAcción · {name}\n{}\nEl servidor puede usar tus archivos o la red.",def.programa.display(),serde_json::to_string_pretty(args)?)).await?;
     sink.state(Mood::Read, format!("MCP · {server}"))?;
     gentle::mcp(c, p, server, tool.map(|t| (t, args))).await
 }
@@ -1133,8 +1157,12 @@ async fn handle(
             } else {
                 w.edit(path, field("original")?, field("nuevo")?)?
             };
-            sink.confirm("¿Guardo este cambio?", &proposal.preview())
-                .await?;
+            sink.request(
+                PermissionKind::File,
+                "¿Guardo este cambio?",
+                &proposal.preview(),
+            )
+            .await?;
             sink.state(Mood::Type, "Guardando tu cambio")?;
             let change = w.apply(&proposal)?;
             sink.send(Event::Changed(change))?;

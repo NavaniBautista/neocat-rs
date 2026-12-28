@@ -108,6 +108,7 @@ pub async fn run(cfg: Config, p: Project, demo: bool) -> Result<()> {
     let mut dirty = true;
     let mut old_tick = 0;
     let mut old_time = 0;
+    let mut old_size = (0, 0);
     while !a.quit {
         let size = terminal::size()?;
         if last_status.elapsed() >= Duration::from_millis(250) {
@@ -149,7 +150,12 @@ pub async fn run(cfg: Config, p: Project, demo: bool) -> Result<()> {
             }
             a.announce = false;
         }
-        if prev.is_none() || dirty || old_time != a.elapsed || (old_tick != a.tick && active) {
+        if prev.is_none()
+            || dirty
+            || old_size != size
+            || old_time != a.elapsed
+            || (old_tick != a.tick && active)
+        {
             let f = view::view(&a, usize::from(size.0), usize::from(size.1), mono);
             screen::render(&mut buf, &f, prev.as_ref(), true_color)?;
             if !buf.is_empty() {
@@ -159,6 +165,7 @@ pub async fn run(cfg: Config, p: Project, demo: bool) -> Result<()> {
                 buf.clear();
             }
             prev = Some(f);
+            old_size = size;
             old_tick = a.tick;
             old_time = a.elapsed;
             dirty = false;
@@ -185,6 +192,7 @@ pub async fn run(cfg: Config, p: Project, demo: bool) -> Result<()> {
                     if (size.0 < 25 || size.1 < 10)
                         && k.code != event::KeyCode::Esc
                         && k.code != event::KeyCode::Char('c')
+                        && !(k.code == event::KeyCode::F(8) && a.auto_active())
                     {
                         continue;
                     }
@@ -210,6 +218,9 @@ pub async fn run(cfg: Config, p: Project, demo: bool) -> Result<()> {
             }
             dirty = true;
             continue;
+        }
+        if size.0 >= 25 && size.1 >= 10 {
+            a.after_preview()?;
         }
         #[cfg(windows)]
         tokio::select! {
