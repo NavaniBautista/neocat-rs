@@ -662,9 +662,16 @@ printf 'WEB_OK_%s\n200\ntext/plain' "$(wc -l < visitas)"
     s.send("Busca en inernet Neo\r");
     s.see("WEB_OK_4");
     assert!(!s.buf.contains("¿Envío") && !s.buf.contains("¿Consulto"));
+    assert!(s.journal().history.is_empty());
     s.send("Pregunta para el modelo\r");
-    s.see("¿Envío tu consulta a NVIDIA?");
-    assert!(!s.buf.contains("WEB_OK_4"));
+    // The terminal can repaint the previous search while the worker starts.
+    // Inspect the complete consent preview, not the earlier transcript.
+    let title = "¿Envío tu consulta a NVIDIA?";
+    s.see(title);
+    s.see("Autorizar una vez");
+    let (_, preview) = s.buf.split_once(title).unwrap();
+    assert!(preview.contains("Pregunta para el modelo"));
+    assert!(!preview.contains("WEB_OK_") && !preview.contains("Busca en inernet Neo"));
     s.send("n");
     s.see("No ejecuté esa propuesta.");
     assert!(s.journal().history.is_empty());
