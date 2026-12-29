@@ -25,7 +25,7 @@ impl Editor {
     }
     pub fn insert(&mut self, s: &str) {
         let s = clean(&s.replace("\r\n", "\n").replace('\r', "\n")).replace('\t', "    ");
-        if self.text.len() + s.len() > 24000 || s.is_empty() {
+        if self.text.len() + s.len() > crate::model::MAX_REQUEST_BYTES || s.is_empty() {
             return;
         }
         self.changed();

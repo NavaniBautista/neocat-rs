@@ -1,11 +1,11 @@
 use super::{
-    app::{App, Kind, MODELS, Overlay},
+    app::{App, Kind, Overlay},
     cat::{self, GOLD, MINT, NIGHT, PAPER, PEACH, PINK, Rgb},
     screen::{self, EDGE, FIELD, Frame, Hit, LILAC, SOFT, SUB, TEXT, fit, width, wrap},
 };
 use crate::{
     agent::{Mode, Mood},
-    config::Motor,
+    config::{Internet, LocalMode, Motor},
     model,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -24,27 +24,61 @@ fn header(f: &mut Frame, a: &App) {
     let w = f.w;
     let y = usize::from(f.h >= 30);
     let x = if w < 58 { 1 } else { 3 };
-    if a.show_cat && (f.h < 16 || w < 66 && (!a.log.is_empty() || a.busy() || a.panel.is_some())) {
+    if a.show_cat
+        && !f.zones.iter().any(|r| r.action == Hit::Cat && r.h > 1)
+        && (f.h < 16 || w < 66 && (!a.log.is_empty() || a.busy() || a.panel.is_some()))
+    {
         f.button(x, y, cat::tiny(a.mood), accent(a.mood), Hit::Cat);
     } else {
         f.button(x, y, "NeoCat", PEACH, Hit::Cat);
     }
     let remote = a.cfg.modelo.motor.remote();
+    let paused = !a.demo && a.cfg.modelo.blocked().is_some();
+    let local = a.cfg.modelo.display_name();
     let name = if a.demo {
         "Ensayo".to_owned()
     } else if remote {
         "NVIDIA · nube".to_owned()
-    } else if w > 63 {
-        format!("{} · local", fit(a.cfg.model_name(), 20))
     } else {
-        "Local".into()
+        let suffix = if paused {
+            if w < 36 { " pausa" } else { " · en pausa" }
+        } else if a.cfg.modelo.hybrid() {
+            if w < 40 { " · Auto" } else { " · GPU auto" }
+        } else if a.cfg.modelo.cpu_only() {
+            " · CPU"
+        } else if w > 63 {
+            " · local"
+        } else {
+            ""
+        };
+        let space =
+            w.saturating_sub(2 * x + 7 + width(suffix) + if w > 39 || paused { 6 } else { 2 });
+        let short = if space < width(local) {
+            local.split_whitespace().next().unwrap_or(local)
+        } else {
+            local
+        };
+        format!("{}{suffix}", fit(short, space.min(20)))
     };
-    let label = if !a.demo && w > 39 {
+    let label = if !a.demo && (w > 39 || paused) {
         format!("● {name}  F2")
     } else {
         format!("● {name}")
     };
-    let left = w.saturating_sub(width(&label) + x);
+    let model_left = w.saturating_sub(width(&label) + x);
+    let window = a.cfg.modelo.window();
+    let left = if !a.demo && !remote && !paused && window >= 65536 && model_left >= x + 20 {
+        let badge = if window.is_multiple_of(1024) {
+            format!("{}K", window / 1024)
+        } else {
+            window.to_string()
+        };
+        let start = model_left - width(&badge) - 2;
+        f.button(start, y, &badge, SUB, Hit::Context);
+        start
+    } else {
+        model_left
+    };
     if left > x + 10 {
         let mut available = left - x - 10;
         if !a.demo && !remote && a.cfg.gentleman.automatico {
@@ -64,10 +98,16 @@ fn header(f: &mut Frame, a: &App) {
         f.text(x + 9, y, &project, TEXT, false);
     }
     f.button(
-        left,
+        model_left,
         y,
         &label,
-        if remote { PINK } else { MINT },
+        if paused {
+            GOLD
+        } else if remote {
+            PINK
+        } else {
+            MINT
+        },
         Hit::Model,
     );
     if f.h > 13 {
@@ -79,12 +119,14 @@ fn auto_button(f: &mut Frame, a: &App, x: usize, y: usize, space: usize) {
     if !a.show_auto_button() {
         return;
     }
-    let active = a.auto_active();
-    let label = match (active, space >= 16) {
-        (true, true) => " F8 Auto activo ",
-        (false, true) => " F8 Automático ",
-        (true, false) => "F8 Auto ✓",
-        (false, false) => "F8 Auto",
+    let active = a.auto_active() && !matches!(a.panel, Some(Overlay::Consent(_)));
+    let label = match (active, a.edits_only(), space >= 16) {
+        (true, true, true) => " F8 Auto editar ",
+        (true, true, false) => "F8 Edit ✓",
+        (true, false, true) => " F8 Auto activo ",
+        (false, _, true) => " F8 Automático ",
+        (true, false, false) => "F8 Auto ✓",
+        (false, _, false) => "F8 Auto",
     };
     let (bg, fg) = if active {
         (MINT, NIGHT)
@@ -113,14 +155,17 @@ fn stars(f: &mut Frame, cx: usize, cy: usize) {
     }
 }
 
+fn draw_cat(f: &mut Frame, a: &App, x: usize, y: usize, side: usize) {
+    let image = (!f.mono).then(|| a.portrait());
+    f.cat(x, y, side, image.as_ref(), a.mood);
+}
+
 fn intro(f: &mut Frame, a: &App, top: usize, bottom: usize) {
     let (w, h) = (f.w, bottom - top);
-    let m = a.mood;
-    let sprite = cat::draw(m, a.tick, a.cfg.ui.reduced_motion);
-    let title = if a.demo {
-        "Practica con Neo"
-    } else if a.mood == Mood::Pet {
+    let title = if a.mood == Mood::Pet {
         "Prrrr…"
+    } else if a.demo {
+        "Practica con Neo"
     } else if a.mood == Mood::Sleep {
         "Zzz…"
     } else {
@@ -132,31 +177,35 @@ fn intro(f: &mut Frame, a: &App, top: usize, bottom: usize) {
         "Ensayo sin modelo ni archivos reales."
     } else if !a.message.is_empty() {
         a.message.as_str()
+    } else if a.cfg.modelo.blocked().is_some() {
+        "F2 para elegir modelo"
+    } else if a.edits_only() && w >= 30 {
+        "Edición automática · F8 pausa"
     } else if a.auto_active() {
         "F8 vuelve al modo manual."
     } else {
         "¿Qué programamos hoy?"
     };
     if a.show_cat && w >= 76 && h >= 18 {
-        let left = (w - if w >= 85 && !a.demo && !f.mono {
-            79
+        let space = if a.demo {
+            36
+        } else if !f.mono && w >= 80 {
+            super::brand::WIDTH
         } else {
-            72
-        }) / 2;
-        let y = top + (h - 18) / 2;
-        f.cat(left, y, &sprite, false, m);
-        let x = left + 44;
-        let mid = y + 8;
+            28
+        };
+        let gap = if w >= 94 { 6 } else { 4 };
+        let available = h - usize::from(f.h < 26);
+        let side = cat::SIDE.min(2 * available).min(w - space - gap - 4) & !1;
+        let left = (w - side - gap - space) / 2;
+        let y = top + (h - side / 2) / 2;
+        draw_cat(f, a, left, y, side);
+        let x = left + side + gap;
+        let mid = top + h / 2 - 1;
         if a.demo {
             f.text(x, mid - 4, "MODO DE PRÁCTICA", PEACH, true);
         } else if !f.mono && x + super::brand::WIDTH + 2 <= w {
-            f.pixels(
-                x,
-                mid - 7,
-                &super::brand::wordmark(),
-                (super::brand::WIDTH, super::brand::HEIGHT.div_ceil(2)),
-                1,
-            );
+            f.pixels(x, mid - 7, &super::brand::wordmark());
         } else {
             f.text(x, mid - 4, "N E O C A T", PEACH, true);
         }
@@ -167,8 +216,9 @@ fn intro(f: &mut Frame, a: &App, top: usize, bottom: usize) {
             f.text(x + 5, mid + 2, "Dictar una tarea", SUB, false);
             f.button(x, mid + 4, "/", MINT, Hit::Commands);
             f.text(x + 5, mid + 4, "Ver comandos", SUB, false);
-            f.button(x, mid + 6, "F1", MINT, Hit::Help);
-            f.text(x + 5, mid + 6, "Consultar atajos", SUB, false);
+            f.text(x, mid + 6, "F3", MINT, true);
+            f.text(x + 5, mid + 6, "Ver a Neo de cerca", SUB, false);
+            f.region(x, mid + 6, 23, 1, Hit::Zoom);
         } else {
             f.text(x, mid + 2, "Escribe una tarea y pulsa Enter.", MINT, false);
             if a.auto_active() {
@@ -177,38 +227,33 @@ fn intro(f: &mut Frame, a: &App, top: usize, bottom: usize) {
                 f.text(x, mid + 4, "Practica aceptar o rechazar", SUB, false);
                 f.text(x, mid + 5, "un cambio ficticio.", SUB, false);
             }
+            f.button(x, mid + 7, "F3  Ver a Neo de cerca", MINT, Hit::Zoom);
         }
     } else {
-        let cat_h = if !a.show_cat {
-            0
-        } else if w >= 41 && h >= 21 {
-            18
-        } else if w >= 21 && h >= 12 {
-            9
-        } else {
-            0
-        };
-        let y = top + h.saturating_sub(cat_h + 3) / 2;
-        if cat_h > 0 {
-            stars(f, w / 2, y + cat_h / 2);
-            let compact = super::kitten::compact(m, a.tick, a.cfg.ui.reduced_motion);
-            f.cat(
-                (w - if cat_h == 18 { 41 } else { 21 }) / 2,
-                y,
-                if cat_h == 9 { &compact } else { &sprite },
-                cat_h == 9,
-                m,
-            );
+        let mut side = cat::SIDE.min(w).min(2 * h.saturating_sub(3)) & !1;
+        if !a.show_cat || side < cat::MIN_SIDE {
+            side = 0;
         }
-        let at = y + cat_h;
+        let cat_h = side / 2;
+        let y = top + h.saturating_sub(cat_h + 3) / 2;
+        if side > 0 {
+            stars(f, w / 2, y + cat_h / 2);
+            draw_cat(f, a, (w - side) / 2, y, side);
+        }
+        let at = y + cat_h + usize::from(cat_h > 0);
         if at < bottom {
             f.centered(0, at, w, title, PAPER, true);
         }
         if at + 1 < bottom {
             f.centered(0, at + 1, w, subtitle, SUB, false);
         }
-        if at + 3 < bottom && !a.demo {
-            f.centered(0, at + 3, w, "F9 dictar  ·  / comandos", MINT, false);
+        if at + 3 < bottom && a.show_cat {
+            let label = "F3  Ver a Neo de cerca";
+            f.button((w - width(label)) / 2, at + 3, label, MINT, Hit::Zoom);
+        }
+        if at + 5 < bottom && a.show_cat {
+            let label = "Ctrl+P  Acariciar";
+            f.button((w - width(label)) / 2, at + 5, label, PINK, Hit::Cat);
         }
     }
 }
@@ -304,29 +349,35 @@ fn put_lines(f: &mut Frame, a: &App, r: Area, lines: &[Line], from_top: bool) {
     }
 }
 
+// Use the spare rows in portrait windows for a full-width picture above
+// the conversation. Always leave room to read the last message.
+fn stacked(f: &mut Frame, a: &App, top: usize, bottom: usize) -> usize {
+    let height = bottom - top;
+    if !a.show_cat || f.mono || f.w >= 66 || height < 22 {
+        return top;
+    }
+    let side = f.w.min(2 * (height - 13)).min(height) & !1;
+    draw_cat(f, a, (f.w - side) / 2, top, side);
+    let label = top + side / 2;
+    f.centered(0, label + 1, f.w, a.mood.name(), accent(a.mood), true);
+    f.text(0, label + 2, &"─".repeat(f.w), EDGE, false);
+    label + 3
+}
+
 fn companion(f: &mut Frame, a: &App, top: usize, bottom: usize) -> usize {
     let h = bottom - top;
     if !a.show_cat {
         return 1;
     }
-    let large = f.w >= 94 && h >= 19;
-    let small = !large && f.w >= 66 && h >= 11;
-    if !large && !small {
+    if f.w < 66 || h < 11 {
         return 1;
     }
-    let (width, height, margin) = if large { (43, 18, 1) } else { (25, 9, 2) };
+    // Leave at least 38 columns for conversation and the permission controls.
+    let side = cat::SIDE.min(2 * (h - 3)).min(f.w - 47).min(f.w * 2 / 5) & !1;
+    let height = side / 2;
+    let width = side + 4;
     let y = top + h.saturating_sub(height + 3) / 2;
-    f.cat(
-        margin,
-        y,
-        &if small {
-            super::kitten::compact(a.mood, a.tick, a.cfg.ui.reduced_motion)
-        } else {
-            cat::draw(a.mood, a.tick, a.cfg.ui.reduced_motion)
-        },
-        small,
-        a.mood,
-    );
+    draw_cat(f, a, 2, y, side);
     f.centered(0, y + height, width, a.mood.name(), accent(a.mood), true);
     if y + height + 1 < bottom && !a.message.is_empty() {
         f.centered(1, y + height + 1, width - 2, &a.message, SUB, false);
@@ -336,13 +387,14 @@ fn companion(f: &mut Frame, a: &App, top: usize, bottom: usize) -> usize {
     }
     width + 3
 }
-fn transcript(f: &mut Frame, a: &App, top: usize, bottom: usize) {
-    if a.log.is_empty() && !a.busy() && a.panel.is_none() {
-        intro(f, a, top, bottom);
-        return;
-    }
-    let x = companion(f, a, top, bottom);
-    let w = f.w - x - 2;
+/// The history stays put while the user types or Neo animates. Keep a
+/// single layout per chat, invalidated on append, reload or width change.
+pub(super) struct WrappedLog {
+    width: usize,
+    rows: Vec<Line>,
+}
+
+fn wrap_history(a: &App, w: usize) -> WrappedLog {
     let mut content = Vec::new();
     let mut last_tool = false;
     for entry in a.log.iter().rev().take(140).rev() {
@@ -370,6 +422,26 @@ fn transcript(f: &mut Frame, a: &App, top: usize, bottom: usize) {
         }
         last_tool = entry.kind == Kind::Tool;
     }
+    WrappedLog {
+        width: w,
+        rows: content,
+    }
+}
+
+fn transcript(f: &mut Frame, a: &App, top: usize, bottom: usize) {
+    if a.log.is_empty() && !a.busy() && a.panel.is_none() {
+        intro(f, a, top, bottom);
+        return;
+    }
+    let top = stacked(f, a, top, bottom);
+    let x = companion(f, a, top, bottom);
+    let w = f.w - x - 2;
+    let mut cached = a.wrapped.borrow_mut();
+    if cached.as_ref().is_some_and(|log| log.width != w) {
+        *cached = None;
+    }
+    let content = &mut cached.get_or_insert_with(|| wrap_history(a, w)).rows;
+    let history_rows = content.len();
     if !a.streaming.is_empty() {
         content.push(Line::new("", TEXT, false));
         content.push(Line::new("Neo", PEACH, true));
@@ -403,15 +475,22 @@ fn transcript(f: &mut Frame, a: &App, top: usize, bottom: usize) {
             w,
             h: bottom - top,
         },
-        &content,
+        content,
         false,
     );
+    // The live response and the progress indicator belong to this frame.
+    content.truncate(history_rows);
 }
 fn overlay(f: &mut Frame, a: &App, overlay: &Overlay, top: usize) {
     let h = f.h;
     let w = f.w;
     let consent = matches!(overlay, Overlay::Consent(_));
     let auto = matches!(overlay, Overlay::Auto { .. });
+    let top = if (consent || auto) && h >= 40 {
+        stacked(f, a, top, h - 4)
+    } else {
+        top
+    };
     let x = if (consent || auto) && w >= 80 {
         companion(f, a, top, h - 3)
     } else if w > 64 {
@@ -426,18 +505,43 @@ fn overlay(f: &mut Frame, a: &App, overlay: &Overlay, top: usize) {
         let tight = h < 18;
         let start = top + if tight { 1 } else { 2 };
         let step = if tight { 1 } else { 3 };
-        for (i, &model) in MODELS.iter().enumerate() {
+        let local = a.cfg.modelo.modo_local;
+        let suffix = match local {
+            LocalMode::Pausa => " · pausa",
+            LocalMode::Cpu => " · CPU",
+            LocalMode::Hibrido if span >= 25 => " · GPU + RAM",
+            LocalMode::Hibrido => " · GPU",
+            LocalMode::Normal => " · local",
+        };
+        let local_name = fit(
+            a.cfg.modelo.display_name(),
+            span.saturating_sub(5 + width(suffix)).min(30),
+        );
+        let primary = format!("{local_name}{suffix}");
+        let cpu = format!("{local_name} · CPU");
+        for (i, &model) in a.engines().iter().enumerate() {
             let y = start + step * i;
             let selected = i == *index;
+            let blocked = local.blocked(model).is_some();
             let name = match model {
-                Motor::Auto => "Automático · local",
+                Motor::Auto => primary.as_str(),
+                Motor::Gguf if blocked => "GGUF en pausa",
+                Motor::Servidor if blocked => "Servidor en pausa",
+                Motor::Gguf if local == LocalMode::Hibrido => &cpu,
+                Motor::Gguf if local == LocalMode::Cpu => "GGUF · CPU",
                 Motor::Gguf => "GGUF directo",
                 Motor::Servidor => "Servidor local",
                 Motor::Nvidia => "NVIDIA · nube",
             };
             let hint = match model {
-                Motor::Auto => "Primero el servidor. Si no responde, uso el GGUF.",
-                Motor::Gguf => "Abre Qwen con llama-completion, sin servidor.",
+                _ if blocked => "Revisa modelo.modo_local en neo.toml.",
+                Motor::Auto if local == LocalMode::Hibrido => "Local. Si falta CUDA, uso la CPU.",
+                Motor::Gguf if local == LocalMode::Hibrido => "Local. Solo CPU, hasta dos hilos.",
+                Motor::Auto | Motor::Gguf if local == LocalMode::Cpu => {
+                    "GGUF sin servidor ni GPU. Puede usar mucha RAM."
+                }
+                Motor::Auto => "Automático. Primero el servidor y después el GGUF.",
+                Motor::Gguf => "Abre el modelo local con llama-completion, sin servidor.",
                 Motor::Servidor => a.cfg.modelo.url.as_str(),
                 Motor::Nvidia if model::credential(&a.cfg) == model::Credential::Missing => {
                     "Falta el token de la pasarela local."
@@ -579,29 +683,50 @@ fn overlay(f: &mut Frame, a: &App, overlay: &Overlay, top: usize) {
     }
     f.button(x, h - 1, "Esc  Volver", SUB, Hit::Close);
 }
-fn editor_rows(a: &App, limit: usize) -> (Vec<String>, usize, usize) {
-    let mut lines = vec![String::new()];
+fn editor_rows(
+    text: &str,
+    cursor: usize,
+    limit: usize,
+    height: usize,
+) -> (Vec<&str>, usize, usize) {
+    // Every newline occupies at least one row. Other paragraphs outside the
+    // viewport need no grapheme segmentation, even on an animation frame.
+    let first = text[..cursor]
+        .rmatch_indices('\n')
+        .nth(height - 1)
+        .map_or(0, |(i, _)| i + 1);
+    let mut lines = Vec::with_capacity(height);
+    let mut start = first;
     let mut col = 0;
     let mut at = None;
-    for (i, g) in a.input.text.grapheme_indices(true) {
+    for (offset, g) in text[first..].grapheme_indices(true) {
+        let i = first + offset;
         let n = screen::cell_width(g);
         if g != "\n" && col + n > limit {
+            lines.push(&text[start..i]);
+            start = i;
             col = 0;
-            lines.push(String::new());
         }
-        if i == a.input.cursor {
-            at = Some((col, lines.len() - 1));
+        if i == cursor {
+            at = Some((col, lines.len()));
         }
         if g == "\n" {
-            lines.push(String::new());
+            lines.push(&text[start..i]);
+            start = i + 1;
             col = 0;
         } else {
-            lines.last_mut().unwrap().push_str(g);
             col += n;
         }
+        if let Some((x, y)) = at
+            && lines.len() >= height
+            && lines.len() > y
+        {
+            return (lines, x, y);
+        }
     }
+    lines.push(&text[start..]);
     if col == limit && at.is_none() {
-        lines.push(String::new());
+        lines.push("");
         col = 0;
     }
     let (x, y) = at.unwrap_or((col, lines.len() - 1));
@@ -611,7 +736,6 @@ fn footer(f: &mut Frame, a: &App, top: usize) -> usize {
     let (w, h) = (f.w, f.h);
     let wide = w >= 75;
     let x = if wide { 3 } else { 1 };
-    let (rows, cx, cy) = editor_rows(a, w - 2 * x - 4);
     let max_lines = if h >= 24 {
         5
     } else if h >= 14 {
@@ -619,6 +743,7 @@ fn footer(f: &mut Frame, a: &App, top: usize) -> usize {
     } else {
         1
     };
+    let (rows, cx, cy) = editor_rows(&a.input.text, a.input.cursor, w - 2 * x - 4, max_lines);
     let count = rows.len().min(max_lines);
     let start = cy.saturating_sub(count - 1);
     let pad = usize::from(h >= 15);
@@ -639,7 +764,13 @@ fn footer(f: &mut Frame, a: &App, top: usize) -> usize {
     let row = y + pad;
     f.text(x + 1, row, "›", accent, true);
     if rows.len() == 1 && rows[0].is_empty() {
-        let hint = if w < 50 && !a.busy() {
+        let hint = if !a.demo && !a.busy() && a.cfg.modelo.blocked().is_some() {
+            if a.cfg.web.modo == Internet::Directo {
+                "Busca en internet …"
+            } else {
+                "Pulsa / para ver comandos"
+            }
+        } else if w < 50 && !a.busy() {
             "Escribe tu tarea…"
         } else if a.task.is_some() {
             "Esc para detener"
@@ -701,6 +832,23 @@ fn footer(f: &mut Frame, a: &App, top: usize) -> usize {
         }
         if w >= 36 {
             f.button(w - 15, ybottom, "Enter  Enviar", MINT, Hit::Submit);
+        }
+    } else if a.cfg.modelo.blocked().is_some() {
+        f.button(x, ybottom, "F2 Modelos", MINT, Hit::Model);
+        f.button(x + 12, ybottom, "F1 Ayuda", SUB, Hit::Help);
+        if w >= 40 {
+            f.button(x + 23, ybottom, "F9 Dictar", SUB, Hit::Voice);
+        }
+        if w >= 55 {
+            let action = if a.cfg.web.modo == Internet::Directo {
+                "Enter buscar"
+            } else {
+                "Enter comando"
+            };
+            f.button(w - x - 13, ybottom, action, SUB, Hit::Submit);
+        }
+        if w >= 76 && a.cfg.web.modo == Internet::Directo {
+            f.button(x + 35, ybottom, "Web directa", MINT, Hit::Web);
         }
     } else if wide {
         f.button(
@@ -806,6 +954,41 @@ fn footer(f: &mut Frame, a: &App, top: usize) -> usize {
     }
     boundary
 }
+fn portrait(f: &mut Frame, a: &App) {
+    let (w, h) = (f.w, f.h);
+    let side = cat::SIDE.min(w).min(2 * (h - 2)) & !1;
+    let y = 1 + (h - 2 - side / 2) / 2;
+    draw_cat(f, a, (w - side) / 2, y, side);
+    let status = if a.edits_only() {
+        "F8 Auto editar"
+    } else if a.auto_active() {
+        "F8 Auto activo"
+    } else {
+        a.mood.name()
+    };
+    f.centered(
+        0,
+        0,
+        w,
+        status,
+        if a.auto_active() {
+            MINT
+        } else {
+            accent(a.mood)
+        },
+        true,
+    );
+    let (pet, back) = if w >= 34 {
+        ("Ctrl+P  Acariciar", "Esc  Volver")
+    } else {
+        ("Ctrl+P Mimo", "Esc Volver")
+    };
+    let gap = if w >= 40 { 6 } else { 3 };
+    let x = (w - width(pet) - gap - width(back)) / 2;
+    f.button(x, h - 1, pet, PINK, Hit::Cat);
+    f.button(x + width(pet) + gap, h - 1, back, MINT, Hit::Close);
+}
+
 pub fn view(a: &App, w: usize, h: usize, mono: bool) -> Frame {
     let mut f = Frame::new(w, h, mono);
     if f.w < 25 || f.h < 10 {
@@ -819,7 +1002,10 @@ pub fn view(a: &App, w: usize, h: usize, mono: bool) -> Frame {
         }
         return f;
     }
-    header(&mut f, a);
+    if a.portrait_open() {
+        portrait(&mut f, a);
+        return f;
+    }
     let top = if h >= 27 {
         3
     } else if h >= 14 {
@@ -835,5 +1021,42 @@ pub fn view(a: &App, w: usize, h: usize, mono: bool) -> Frame {
             transcript(&mut f, a, top, bottom)
         }
     }
+    header(&mut f, a);
     f
+}
+
+#[cfg(test)]
+mod tests {
+    use super::editor_rows;
+    use unicode_segmentation::UnicodeSegmentation;
+
+    #[test]
+    fn acotar_el_borrador_conserva_el_cursor_y_las_filas_visibles() {
+        let text = "uno\ndos\n\ná👩🏽‍💻\n1234567\nfin largo con ñ\n\núltima línea\n";
+        for cursor in text
+            .grapheme_indices(true)
+            .map(|(i, _)| i)
+            .chain([text.len()])
+        {
+            for width in [3, 7, 20] {
+                let (all, x, y) = editor_rows(text, cursor, width, 100);
+                for height in [1, 3, 5] {
+                    let (rows, cx, cy) = editor_rows(text, cursor, width, height);
+                    let start = y.saturating_sub(height - 1);
+                    let first = cy.saturating_sub(height - 1);
+                    assert_eq!((cx, cy - first), (x, y - start));
+                    assert!(
+                        rows[first..]
+                            .iter()
+                            .take(height)
+                            .eq(all[start..].iter().take(height))
+                    );
+                }
+            }
+        }
+        let long = "ficha\n".repeat(50_000);
+        for cursor in [0, long.len() / 2, long.len()] {
+            assert_eq!(editor_rows(&long, cursor, 60, 5).0.len(), 5);
+        }
+    }
 }

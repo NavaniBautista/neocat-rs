@@ -22,7 +22,11 @@
 
 Una petición genera un trabajo. El motor comunica estados, texto, propuestas y resultados mediante eventos. La consola y la interfaz usan el mismo motor. Cuando hace falta permiso, una propuesta incluye su propio canal de respuesta. Un rechazo finaliza esa propuesta y el texto dictado queda fuera de ese canal. Solo la interfaz interactiva conserva el permiso de F8 en memoria. El motor clasifica cada propuesta por tipo. Después de dibujar la vista previa y procesar las teclas pendientes, la interfaz comprueba de nuevo el perfil antes de responder por el canal de esa propuesta.
 
-La terminal dibuja dos píxeles verticales por celda. Las formas de 41 × 36 y 21 × 18 tienen dibujos independientes. Una tercera representación usa seis columnas de texto. El programa conserva la vista anterior y solo escribe las filas que cambiaron. El editor mueve el cursor por grupos de caracteres, incluidos acentos y emojis compuestos.
+El retrato de Neo parte de una [imagen indexada de 500 × 500 píxeles](../src/ui/cat/kl.bmp). Las doce poses se comparten entre la vista normal y el primer plano de **F3**. Para [Windows Terminal](https://github.com/microsoft/terminal/blob/main/src/terminal/adapter/SixelParser.cpp), Neo envía una imagen Sixel a 10 × 20 píxeles por celda y actualiza las regiones que cambian. La versión de bloques toma 2 × 4 muestras por celda para elegir el carácter, el fondo y el primer plano. En modo monocromo usa seis columnas de texto.
+
+Las pruebas de terminal comprueban el cambio de vista, los mimos, la conservación del borrador y la salida de gráficos en WSL. Las pruebas del dibujo verifican la silueta, la paleta y el movimiento reducido. El editor mueve el cursor por grupos de caracteres, incluidos acentos y emojis compuestos.
+
+Las pruebas de [contexto](../src/model/context.rs) separan conversaciones locales y remotas, reservan espacio para la respuesta y comprueban que cada llamada de herramienta mantenga su resultado. Las pruebas del agente usan un tokenizador de prueba con doce turnos, leen archivos largos y distinguen una base de Engram vacía de un error de lectura. La pseudoterminal verifica que las ediciones automáticas de inicio respeten las confirmaciones para comandos e instrucciones del proyecto.
 
 ## Pruebas habituales
 
@@ -59,7 +63,13 @@ La [prueba de la integración en los dos sistemas](https://github.com/NavaniBaut
 
 ## Pruebas optativas con recursos locales
 
-En Linux hay otras seis pruebas optativas. Los modelos deben estar en las rutas predeterminadas de [config.rs](../src/config.rs). El archivo de voz usado es el [ejemplo es-mx.wav de Azure-Samples](https://github.com/Azure-Samples/cognitive-services-speech-sdk/blob/master/samples/java/jre/console/es-mx.wav). La prueba de GGA necesita la copia de su versión fijada descrita en [instalación sin conexión](gentleman.md#instalar-solo-lo-que-necesites). Ninguno de estos materiales forma parte del repositorio.
+En Linux, puedes comprobar el límite de entrada con el vocabulario de Qwen3.6 y `llama-tokenize` junto a `llama-completion`. Esta prueba prepara 90 turnos sin generar una respuesta. Con 97 280 tokens caben todos. Con 97 281, Neo retira el primer intercambio de la consulta y conserva la solicitud actual completa.
+
+```sh
+cargo test --locked --lib limite_exacto_con_el_tokenizador_de_qwen -- --ignored
+```
+
+Las otras seis pruebas optativas de Linux usan los modelos en las rutas predeterminadas de [config.rs](../src/config.rs). El archivo de voz usado es el [ejemplo es-mx.wav de Azure-Samples](https://github.com/Azure-Samples/cognitive-services-speech-sdk/blob/master/samples/java/jre/console/es-mx.wav). La prueba de GGA necesita la copia de su versión fijada descrita en [instalación sin conexión](gentleman.md#instalar-solo-lo-que-necesites). Ninguno de estos materiales forma parte del repositorio.
 
 ```sh
 export NEO_PRUEBA_WAV=/ruta/absoluta/es-mx.wav

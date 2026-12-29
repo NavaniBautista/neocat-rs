@@ -58,6 +58,30 @@ fn solo_proyecto_sin_secretos_ni_enlaces() {
     assert!(w.search("hola").unwrap().contains("a.rs:2"));
 }
 #[test]
+fn las_lecturas_largas_indican_donde_continuar_y_si_falta_texto() {
+    let d = Tmp::new();
+    let w = d.ws();
+    let path = d.0.join("lista.txt");
+    let row = format!("{} FIN", "á".repeat(3500));
+    fs::write(&path, format!("{row}\n{row}\nFinal\n")).unwrap();
+    let first = w.lines("lista.txt", 1, 3).unwrap();
+    assert!(first.contains(&format!("1 | {row}\n")) && first.ends_with("inicio=2"));
+    assert_eq!(
+        w.lines("lista.txt", 2, 2).unwrap(),
+        format!("2 | {row}\n3 | Final\n")
+    );
+    fs::write(&path, "🐱".repeat(4000)).unwrap();
+    let huge = w.lines("lista.txt", 1, 1).unwrap();
+    assert!(huge.len() <= 12000 && huge.contains("línea recortada"));
+    fs::write(&path, "a\n".repeat(401)).unwrap();
+    assert!(
+        w.lines("lista.txt", 1, 600)
+            .unwrap()
+            .ends_with("inicio=401")
+    );
+}
+
+#[test]
 fn solo_escribe_si_la_propuesta_sigue_vigente() {
     let d = Tmp::new();
     let w = d.ws();

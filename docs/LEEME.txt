@@ -1,4 +1,4 @@
-NeoCat 0.3.0
+NeoCat 0.3.6
 ============
 
 Extrae todo el ZIP. La carpeta paquetes-neo incluye las herramientas de
@@ -36,10 +36,30 @@ los paquetes del ZIP con este comando en la carpeta extraída
 
 Primeros pasos
 --------------
-Prueba la interfaz con «neo demo». Para conversar, conecta un servidor
-local de Chat Completions o configura llama-completion y los pesos GGUF.
+Prueba la interfaz con «neo demo». Pulsa F3 para ver a Neo de cerca,
+Ctrl+P para acariciarlo y Esc para volver al chat. En WSL2, abre tu
+distribución en Windows Terminal para ver el retrato con más detalle.
+
+Abre tu chat real con «neo». Usa /capacidades para ver las herramientas,
+/contexto para revisar los límites y /automatico para consultar la sesión.
+Si al iniciar aparece «F8 Auto editar», Neo puede guardar cambios de código
+y documentos. F8 vuelve al modo manual.
+
+Para conversar, conecta un servidor local de Chat Completions o configura
+llama-completion y los pesos GGUF.
 El ZIP no incluye modelos. Para dictar necesitas FFmpeg y pesos de Whisper.
 «neo doctor --sin-mic» muestra las rutas y los recursos disponibles.
+
+F2 muestra tu modelo local. Con modo_local = "hibrido" en [modelo],
+elige GPU + RAM para usar CUDA cuando esté disponible o CPU para usar
+solo el procesador. La opción NVIDIA · nube usa la pasarela remota.
+
+Si Windows se reinicia durante una consulta, guarda tu trabajo y evita
+repetirla. En Windows o WSL2, «neo doctor --windows» busca los últimos
+códigos de detención sin cargar el modelo. Para mantener en pausa los
+modelos locales, añade modo_local = "pausa" en [modelo] de neo.toml y
+vuelve a abrir Neo. El historial se conserva. F2 permite elegir NVIDIA
+si tienes pasarela y quieres autorizar el envío a la nube.
 
 Permisos automáticos
 --------------------
@@ -56,8 +76,11 @@ En modo manual, Ctrl+Y autoriza una propuesta y Esc la rechaza. Para ver
 el seguimiento, usa /automatico. Elige /automatico activar para habilitar
 planes, Engram y web en la carpeta.
 
-Con internet, prueba /web https://doc.rust-lang.org/book/ o
-/web github: engram. Con /automatico local conservas el seguimiento
+Para buscar sin pedir permiso en los sitios de tu lista, ejecuta
+«neo internet directo» en la terminal. En el chat prueba «Busca en
+internet Rust» o «/web github: engram». Los sitios pueden recibir
+términos añadidos por el modelo. Para volver a confirmar cada lectura
+escribe /internet pregunta. Con /automatico local conservas el seguimiento
 sin consultas web ni Engram. En Windows nativo se incluye Engram.
 En Linux y WSL2 se incluyen también Gentle AI y Guardian Angel.
 

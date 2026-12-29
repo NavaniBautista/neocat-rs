@@ -20,7 +20,7 @@ Neo es un agente independiente. Su flujo de trabajo se inspira en [Organic Drive
 Desde la carpeta del proyecto, usa `neo instalar --automatico --aplicar` para preparar las herramientas y `neo automatico activar` para activar las tres funciones en esa carpeta. El instalador conserva la configuración existente. En el chat, `/automatico` enseña los accesos, el estado de Engram y las últimas acciones. Para usar el seguimiento sin web ni Engram, elige `/automatico local`.
 
 1. **Explorar.** Neo recupera el objetivo activo, prioriza hasta ocho notas locales relacionadas con la petición y, si está activado, consulta el contexto de Engram del proyecto.
-2. **Planear.** En una tarea de edición compleja el modelo local puede proponer hasta ocho tareas con sus comprobaciones. Antes debe explorar el proyecto. Si ya hay un plan, lo conserva. Una consulta o una propuesta rechazada por sí sola nunca abre un objetivo.
+2. **Planear.** Si pides un plan o el cambio es complejo, el modelo local puede proponer hasta ocho tareas con sus comprobaciones. Antes debe explorar el proyecto. Si ya hay un plan, lo conserva. Una consulta o una propuesta rechazada por sí sola nunca abre un objetivo.
 3. **Actuar.** El borrador se guarda al observar la primera edición o ejecución aprobada. Usa **Ctrl+Y** para cada acción o [activa F8 en el chat local](manual.md#permisos-automáticos-con-f8) para autorizar las acciones de la sesión dentro del perfil elegido. El diario distingue los archivos guardados, las ediciones deshechas y los códigos de salida.
 4. **Verificar.** Una prueba fallida queda como actividad. Solo una ejecución exitosa aporta evidencia automática. Revisa `/odd` y vincula cada tarea a la evidencia que corresponda antes de cerrar.
 

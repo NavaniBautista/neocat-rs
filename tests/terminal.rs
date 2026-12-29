@@ -47,6 +47,9 @@ impl Session {
     // A deterministic model makes proposals. The actual terminal, worker,
     // file operations, commands and journal still belong to the real binary.
     fn scripted(steps: &str) -> Self {
+        Self::scripted_with(steps, |_| {})
+    }
+    fn scripted_with(steps: &str, configure: impl FnOnce(&mut neocat_rs::config::Config)) -> Self {
         use std::os::unix::fs::PermissionsExt;
         Self::with(&["--modelo", "gguf", "--sin-animacion"], |dir, _| {
             let program = dir.join("modelo");
@@ -70,6 +73,7 @@ esac
             cfg.modelo.pesos = dir.join("modelo.gguf");
             fs::write(&cfg.modelo.pesos, "").unwrap();
             cfg.web.modo = neocat_rs::config::Internet::Apagado;
+            configure(&mut cfg);
             fs::create_dir(dir.join("config")).unwrap();
             fs::write(dir.join("config/neo.toml"), toml::to_string(&cfg).unwrap()).unwrap();
         })
@@ -112,6 +116,13 @@ esac
         self.see("Automático para esta sesión");
         self.send("\x19");
         self.see("F8 Auto activo");
+    }
+    fn reject_proposal(&mut self) {
+        self.send("n");
+        // Closing the overlay repaints earlier rejections while the worker
+        // is still finishing. Wait for this turn's idle state before typing.
+        self.see("Neo · Aquí estoy · proyecto");
+        self.see("No ejecuté esa propuesta.");
     }
     fn drain(&mut self) {
         let mut buf = [0u8; 65536];
@@ -162,6 +173,65 @@ esac
             .path();
         serde_json::from_slice(&fs::read(project.join("diario.json")).unwrap()).unwrap()
     }
+}
+
+#[test]
+fn inicio_automatico_edita_y_pregunta_antes_de_comandos_y_configuracion() {
+    let mut s = Session::scripted_with(
+        r#"
+1) echo '{"herramienta":"crear","argumentos":{"ruta":"nota.txt","contenido":"Sol"}}' ;;
+2) echo '{"herramienta":"editar","argumentos":{"ruta":"nota.txt","original":"Sol","nuevo":"Luna"}}' ;;
+3) echo '{"herramienta":"ejecutar","argumentos":{"argv":["touch","prueba"]}}' ;;
+4) echo '{"herramienta":"crear","argumentos":{"ruta":"AGENTS.md","contenido":"Datos"}}' ;;
+5) echo '{"herramienta":"crear","argumentos":{"ruta":"segunda.txt","contenido":"Sol"}}' ;;
+"#,
+        |c| {
+            c.gentleman.automatico = true;
+            c.ui.auto_ediciones = true;
+            c.modelo.contexto = 131072;
+            c.modelo.max_tokens = 32768;
+            c.modelo.limite_pasos = 32;
+        },
+    );
+    s.see("F8 Auto editar");
+    s.see("128K");
+    s.send("/contexto\r");
+    s.see("131072 tokens");
+    s.see("32768 tokens");
+    s.send("\x1b");
+    s.see("F8 Auto editar");
+    s.send("/capacidades\r");
+    s.see("Crear y editar");
+    s.send("\x1b");
+    s.see("F8 Auto editar");
+    s.send("Edita la nota y prueba el cambio\r");
+    s.see("Autorizar una vez");
+    s.see("touch prueba");
+    let project = s.dir.join("proyecto");
+    assert_eq!(
+        fs::read_to_string(project.join("nota.txt")).unwrap(),
+        "Luna"
+    );
+    assert!(!project.join("prueba").exists());
+    s.send("\x1b[19~");
+    s.see("Activar y aceptar");
+    s.send("\x1b");
+    s.see("Autorizar una vez");
+    s.reject_proposal();
+    assert!(!project.join("prueba").exists());
+    s.send("Actualiza las instrucciones\r");
+    s.see("Crear AGENTS.md");
+    s.see("Autorizar una vez");
+    s.reject_proposal();
+    assert!(!project.join("AGENTS.md").exists());
+    s.send("\x1b[19~");
+    s.see("F8 Automático");
+    s.send("Otra nota\r");
+    s.see("Crear segunda.txt");
+    s.see("Autorizar una vez");
+    assert!(!project.join("segunda.txt").exists());
+    s.reject_proposal();
+    s.exit();
 }
 
 #[test]
@@ -548,6 +618,119 @@ fn cambio_con_qwen(s: &mut Session, prompt: &str) {
     s.exit();
 }
 #[test]
+fn web_directa_en_pausa_y_nvidia_no_muestra_permisos_ni_inicia_un_turno_de_modelo() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut s = Session::with(&["--sin-animacion"], |dir, cmd| {
+        let reader = dir.join("lector");
+        fs::write(
+            &reader,
+            r#"#!/bin/sh
+set -eu
+for url; do :; done
+echo "$url" >> visitas
+printf 'WEB_OK_%s\n200\ntext/plain' "$(wc -l < visitas)"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&reader, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::create_dir(dir.join("config")).unwrap();
+        fs::write(
+            dir.join("config/neo.toml"),
+            format!(
+                "[modelo]\nmodo_local='pausa'\n[web]\nmodo='directo'\nbin_curl='{}'\n",
+                reader.display()
+            ),
+        )
+        .unwrap();
+        cmd.env("NEO_NVIDIA_TOKEN", "solo-prueba").env("HOME", dir);
+    });
+    s.see("Qwen 3.6 · en pausa");
+    s.see("Web directa");
+    for (input, result) in [
+        ("Busca en internet Rust", "WEB_OK_1"),
+        ("/consulta Busca Tokio en internet", "WEB_OK_2"),
+        ("/web https://docs.rs/", "WEB_OK_3"),
+    ] {
+        s.send(&format!("{input}\r"));
+        s.see(result);
+        assert!(!s.buf.contains("¿Consulto") && !s.buf.contains("Autorizar una vez"));
+    }
+    s.send("\x1bOQ");
+    s.see("GGUF en pausa");
+    s.send("\x1b[A\r");
+    s.see("NVIDIA · nube");
+    s.send("Busca en inernet Neo\r");
+    s.see("WEB_OK_4");
+    assert!(!s.buf.contains("¿Envío") && !s.buf.contains("¿Consulto"));
+    s.send("Pregunta para el modelo\r");
+    s.see("¿Envío tu consulta a NVIDIA?");
+    assert!(!s.buf.contains("WEB_OK_4"));
+    s.send("n");
+    s.see("No ejecuté esa propuesta.");
+    assert!(s.journal().history.is_empty());
+    assert_eq!(
+        fs::read_to_string(s.dir.join("proyecto/visitas")).unwrap(),
+        "https://lite.duckduckgo.com/lite/?q=Rust\nhttps://lite.duckduckgo.com/lite/?q=Tokio\nhttps://docs.rs/\nhttps://lite.duckduckgo.com/lite/?q=Neo\n"
+    );
+    s.exit();
+}
+
+#[test]
+fn web_directa_se_autoriza_solo_al_cambiar_la_preferencia_desde_el_chat() {
+    use neocat_rs::config::Internet;
+    let mut s = Session::new(&["--sin-animacion"]);
+    s.see("Hola, soy Neo.");
+    s.send("/internet directo\r");
+    s.see("¿Guardo esta preferencia para la carpeta?");
+    s.send("n");
+    s.see("No ejecuté esa propuesta.");
+    assert_eq!(s.journal().internet, None);
+    s.send("/internet directo\r");
+    s.see("¿Guardo esta preferencia para la carpeta?");
+    s.send("\x19");
+    s.see("Web · directa");
+    assert_eq!(s.journal().internet, Some(Internet::Directo));
+    s.send("/internet pregunta\r");
+    s.see("Consultas de internet");
+    s.see("Web · pregunta");
+    assert_eq!(s.journal().internet, Some(Internet::Pregunta));
+    s.send("\x1b");
+    s.see("F8 Automático");
+    s.exit();
+}
+
+#[test]
+fn en_pausa_enter_conserva_el_borrador_y_cambiar_a_nvidia_no_lo_envia() {
+    let mut s = Session::with(&["--sin-animacion"], |dir, cmd| {
+        fs::create_dir(dir.join("config")).unwrap();
+        fs::write(
+            dir.join("config/neo.toml"),
+            "[modelo]\nmodo_local='pausa'\n",
+        )
+        .unwrap();
+        cmd.env("NEO_NVIDIA_TOKEN", "solo-prueba").env("HOME", dir);
+    });
+    s.see("Qwen 3.6 · en pausa");
+    s.send("/consulta Saludo de prueba\r");
+    s.see("Sin enviar");
+    s.see("Conservé tu borrador");
+    s.send("\x1b");
+    s.see("/consulta Saludo de prueba");
+    s.send("\x1bOQ");
+    s.see("GGUF en pausa");
+    s.send("\x1b[A\r");
+    s.see("/consulta Saludo de prueba");
+    assert!(!s.buf.contains("¿Envío") && s.journal().history.is_empty());
+    s.send("\r");
+    s.see("¿Envío tu consulta a NVIDIA?");
+    s.see("Saludo de prueba");
+    s.send("n");
+    s.see("No ejecuté esa propuesta.");
+    assert!(s.journal().history.is_empty());
+    s.exit();
+}
+
+#[test]
 fn nvidia_muestra_la_consulta_antes_de_abrir_el_archivo_o_la_red() {
     let mut s = Session::with(&["--modelo", "nvidia", "--sin-animacion"], |dir, cmd| {
         let folder = dir.join(".config/nvidia");
@@ -661,4 +844,51 @@ fn el_pegado_no_activa_el_perfil_automatico() {
     s.send("\x19");
     s.see("Web · auto");
     s.exit();
+}
+
+#[test]
+fn wsl_sin_wt_session_muestra_el_retrato_y_f3_sin_alterar_el_texto() {
+    let mut s = Session::with(&["demo", "--sin-animacion"], |_, cmd| {
+        for key in [
+            "WT_SESSION",
+            "WT_PROFILE_ID",
+            "TERM_PROGRAM",
+            "NEO_SIXEL",
+            "TMUX",
+            "STY",
+            "SSH_TTY",
+            "SSH_CONNECTION",
+            "VTE_VERSION",
+            "VSCODE_PID",
+            "KONSOLE_VERSION",
+            "KITTY_WINDOW_ID",
+            "WEZTERM_PANE",
+            "ALACRITTY_WINDOW_ID",
+        ] {
+            cmd.env_remove(key);
+        }
+        cmd.env("WSL_DISTRO_NAME", "Ubuntu");
+    });
+    let image = "\x1bP0;1q\"1;1;";
+    s.see("\x1b[?2026l");
+    assert!(s.buf.contains(&format!("{image}400;400")));
+    assert!(s.buf.contains("\x1b\\"));
+    s.send("Borrador");
+    s.see("Borrador");
+    assert!(!s.buf.contains(image));
+    s.send("\x1bOR");
+    s.see("\x1b[?2026l");
+    assert!(s.buf.contains(&format!("{image}560;560")));
+    assert!(s.buf.contains("Esc  Volver"));
+    s.send("\x10");
+    s.see("Prrrr");
+    s.see("\x1b[?2026l");
+    assert!(s.buf.contains(image));
+    s.send("\x1b");
+    s.see("Borrador");
+    s.send("\x15");
+    s.see("Escribe una tarea de prueba");
+    s.exit();
+    assert!(!s.dir.join("config").exists());
+    assert_eq!(fs::read_dir(s.dir.join("proyecto")).unwrap().count(), 0);
 }

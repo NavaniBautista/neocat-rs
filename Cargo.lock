@@ -722,7 +722,7 @@ dependencies = [
 
 [[package]]
 name = "neocat-rs"
-version = "0.3.0"
+version = "0.3.6"
 dependencies = [
  "anyhow",
  "clap",

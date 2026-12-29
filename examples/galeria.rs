@@ -17,7 +17,7 @@ fn main() -> anyhow::Result<()> {
     {
         let x = 300 * (i % 4);
         let y = 310 * (i / 4);
-        writeln!(grid,"<g transform='translate({x} {y})'><g transform='translate(27 24) scale(6)' shape-rendering='crispEdges'>{}</g><text x='150' y='277' font-family='monospace' font-size='18' font-weight='bold' fill='#fff2d9' text-anchor='middle'>{}</text></g>",svg::pixels(&cat::draw(*m,0,true)),m.name()).unwrap();
+        writeln!(grid,"<g transform='translate({x} {y})'><g transform='translate(30 8) scale(2.4)' shape-rendering='crispEdges'>{}</g><text x='150' y='277' font-family='monospace' font-size='18' font-weight='bold' fill='#fff2d9' text-anchor='middle'>{}</text></g>",svg::pixels(&cat::portrait(100,*m,0,true,0)),m.name()).unwrap();
     }
     grid.push_str("</svg>");
     fs::write("target/gestos.svg", grid)?;
@@ -38,13 +38,30 @@ fn main() -> anyhow::Result<()> {
         name: "mi-proyecto".into(),
     };
     let mut app = App::new(p, Config::default(), Journal::default(), false);
-    for (w, h) in [(120, 34), (104, 28), (80, 24), (66, 22), (42, 20), (28, 12)] {
+    for (w, h) in [
+        (160, 60),
+        (120, 34),
+        (104, 28),
+        (80, 24),
+        (66, 22),
+        (42, 20),
+        (34, 80),
+        (28, 12),
+    ] {
         let frame = view(&app, w, h, false);
         fs::write(
             format!("target/home-{w}.svg"),
             svg::terminal(&frame, "NeoCat"),
         )?;
     }
+    app.hit(Hit::Zoom)?;
+    for (w, h) in [(80, 24), (120, 34), (34, 80)] {
+        fs::write(
+            format!("target/zoom-{w}.svg"),
+            svg::terminal(&view(&app, w, h, false), "Neo de cerca"),
+        )?;
+    }
+    app.hit(Hit::Close)?;
     app.mood = Mood::Ask;
     app.add(Kind::User, "Cambia el saludo de Sol a Luna.");
     app.add(Kind::Tool, "leer · saludo.txt");
@@ -81,7 +98,7 @@ fn main() -> anyhow::Result<()> {
         Kind::Cat,
         "Listo. Cambié el saludo en saludo.txt.\n\n+Buenas noches, Luna.",
     );
-    for (w, h) in [(112, 30), (80, 24), (36, 16)] {
+    for (w, h) in [(112, 30), (80, 24), (36, 16), (34, 80)] {
         let f = view(&app, w, h, false);
         fs::write(
             format!("target/chat-{w}.svg"),
@@ -141,28 +158,46 @@ fn strip(moods: &[(&str, Mood)]) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     let mut sheet = format!(
-        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 302' width='1200' height='302' role='img' aria-label='{title}'><rect width='1200' height='302' fill='#101320'/>"
+        "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' viewBox='0 0 1200 302' width='1200' height='302' role='img' aria-label='{title}'><rect width='1200' height='302' fill='#101320'/>"
     );
+    let base = cat::portrait(cat::SIDE, Mood::Idle, 0, true, 0);
+    writeln!(sheet, "<defs><g id='neo'>{}</g></defs>", svg::pixels(&base)).unwrap();
     for (i, (id, m)) in moods.iter().enumerate() {
         let x = i * 300;
         let label = m.name();
         let color = neocat_rs::ui::view::accent(*m);
-        writeln!(sheet,"<g id='pose-{id}' transform='translate({x} 0)'><title>{label}</title><g transform='translate(27 21) scale(6)' shape-rendering='crispEdges'>{}</g><text x='150' y='272' fill='#{color:06x}' font-family='DejaVu Sans Mono,monospace' font-weight='bold' font-size='22' text-anchor='middle'>{label}</text></g>",svg::pixels(&cat::draw(*m,0,true))).unwrap();
+        let pose = cat::portrait(cat::SIDE, *m, 0, true, 0);
+        let changes = patch(&base, &pose);
+        writeln!(sheet,"<g id='pose-{id}' transform='translate({x} 0)'><title>{label}</title><g transform='translate(30 6) scale(2.4)' shape-rendering='crispEdges'><use xlink:href='#neo'/>{changes}</g><text x='150' y='278' fill='#{color:06x}' font-family='DejaVu Sans Mono,monospace' font-weight='bold' font-size='22' text-anchor='middle'>{label}</text></g>").unwrap();
     }
     sheet.push_str("</svg>\n");
     sheet
 }
 
+// Keep the full original visible behind each pose. Cover any part of the
+// silhouette that moves away with the exact background color.
+fn patch(base: &cat::Sprite, sprite: &cat::Sprite) -> String {
+    let mut changes = sprite.clone();
+    for (px, original) in changes.0.iter_mut().flatten().zip(base.0.iter().flatten()) {
+        if *px == *original {
+            *px = 0;
+        } else if *px == 0 {
+            *px = cat::NIGHT;
+        }
+    }
+    svg::pixels(&changes)
+}
+
 fn cover() -> String {
     let mut doc = String::from(
-        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1240 440' width='1240' height='440' role='img' aria-labelledby='titulo descripcion'><title id='titulo'>NeoCat</title><desc id='descripcion'>Neo, un gato naranja con pañuelo turquesa, teclea frente a su computadora. Código y voz en tu terminal.</desc><rect width='1240' height='440' fill='#101320'/>",
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1240 440' width='1240' height='440' role='img' aria-labelledby='titulo descripcion'><title id='titulo'>NeoCat</title><desc id='descripcion'>Neo, un gato atigrado de ojos dorados, parpadea y mueve las orejas. Código y voz en tu terminal.</desc><rect width='1240' height='440' fill='#101320'/>",
     );
     // Reuse each unique pose. One tick is 125 ms, just like the Rust TUI.
     const PERIOD: usize = 40;
     let mut sprites = Vec::new();
     let mut timeline = Vec::new();
     for tick in 0..PERIOD {
-        let sprite = cat::draw(Mood::Type, tick as u64, false);
+        let sprite = cat::portrait(100, Mood::Idle, tick as u64, false, 0);
         let idx = sprites
             .iter()
             .position(|s| s == &sprite)
@@ -173,7 +208,7 @@ fn cover() -> String {
         timeline.push(idx);
     }
     doc.push_str("<style>@media (prefers-reduced-motion:no-preference){");
-    for i in 0..sprites.len() {
+    for i in 1..sprites.len() {
         write!(
             doc,
             "#p{i}{{animation:p{i} 5s steps(1,end) infinite}}@keyframes p{i}{{"
@@ -190,19 +225,17 @@ fn cover() -> String {
                 .unwrap();
             }
         }
-        write!(doc, "100%{{opacity:{}}}}}", usize::from(i == 0)).unwrap();
+        doc.push_str("100%{opacity:0}}");
     }
     doc.push_str(
-        "}</style><g shape-rendering='crispEdges'><g transform='translate(90 22) scale(11)'>",
+        "}</style><g shape-rendering='crispEdges'><g transform='translate(90 22) scale(4)'>",
     );
-    for (i, sprite) in sprites.iter().enumerate() {
-        writeln!(
-            doc,
-            "<g id='p{i}' opacity='{}'>{}</g>",
-            usize::from(i == 0),
-            svg::pixels(sprite)
-        )
-        .unwrap();
+    // The full cat is always visible, including with reduced motion. Each
+    // animated layer contains only the pixels that change from the base.
+    let base = &sprites[0];
+    doc.push_str(&svg::pixels(base));
+    for (i, sprite) in sprites.iter().enumerate().skip(1) {
+        writeln!(doc, "<g id='p{i}' opacity='0'>{}</g>", patch(base, sprite)).unwrap();
     }
     doc.push_str("</g>");
     write!(

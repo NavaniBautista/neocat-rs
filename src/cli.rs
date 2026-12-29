@@ -15,6 +15,41 @@ use std::{
     time::Duration,
 };
 
+/// This explicit diagnostic is independent of the project, model, network
+/// and journal. Never interpolate prompt text or a project path in PowerShell.
+pub async fn windows_events() -> Result<String> {
+    use crate::process;
+    use anyhow::{Context, ensure};
+    use std::path::PathBuf;
+
+    let root = if cfg!(windows) {
+        std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .context("Falta SystemRoot")?
+    } else if crate::access::in_wsl() {
+        PathBuf::from("/mnt/c/Windows")
+    } else {
+        bail!("Usa neo doctor --windows en Windows o WSL.")
+    };
+    let program = root.join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let hint = "No pude leer los eventos de Windows. En el Visor de eventos abre Registros de Windows > Sistema y busca el evento 1001 de BugCheck.";
+    let mut cmd = process::command(&program, &root).context(hint)?;
+    cmd.args([
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        include_str!("../windows/Diagnostico-Neo.ps1"),
+    ]);
+    let out = process::capture(cmd, 20, 8192).await.context(hint)?;
+    ensure!(
+        out.status.success() && !out.stdout.trim().is_empty(),
+        "{hint}"
+    );
+    Ok(out.stdout.trim().to_owned())
+}
+
 struct Raw;
 impl Drop for Raw {
     fn drop(&mut self) {

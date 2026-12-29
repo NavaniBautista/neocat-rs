@@ -389,9 +389,10 @@ pub async fn resume(paths: &Paths, cfg: &mut crate::config::Config) -> Result<()
     if !std::io::stdin().is_terminal()
         || !std::io::stdout().is_terminal()
         || cfg.modelo.motor.remote()
+        || cfg.modelo.blocked().is_some()
         || !cfg.gentleman.automatico
         || !cfg.gentleman.engram
-        || cfg.web.modo != crate::config::Internet::Automatico
+        || !cfg.web.modo.automatic()
         || fs::remove_file(retry_marker(paths)).is_err()
     {
         return Ok(());

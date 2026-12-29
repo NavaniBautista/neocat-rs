@@ -4,7 +4,7 @@ use crossterm::{
     cursor::{Hide, MoveTo, Show},
     queue,
     style::{Attribute, Color, Print, SetAttribute, SetBackgroundColor, SetForegroundColor},
-    terminal::{Clear, ClearType},
+    terminal::{BeginSynchronizedUpdate, Clear, ClearType, EndSynchronizedUpdate},
 };
 use std::{
     cmp::min,
@@ -39,6 +39,8 @@ impl Default for Cell {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
     Cat,
+    Zoom,
+    Context,
     Model,
     Help,
     Voice,
@@ -74,6 +76,7 @@ pub struct Frame {
     pub zones: Vec<Region>,
     pub scroll_max: usize,
     pub mono: bool,
+    pub(super) picture: Option<super::sixel::Picture>,
 }
 pub fn cell_width(g: &str) -> usize {
     let Some(c) = g.chars().next() else { return 0 };
@@ -175,6 +178,7 @@ impl Frame {
             zones: vec![],
             scroll_max: 0,
             mono,
+            picture: None,
         }
     }
     pub fn region(&mut self, x: usize, y: usize, w: usize, h: usize, action: Hit) {
@@ -225,16 +229,24 @@ impl Frame {
         self.text(x, y, label, fg, true);
         self.region(x, y, width(label), 1, hit);
     }
-    pub fn cat(
+    pub(super) fn cat(
         &mut self,
         x: usize,
         y: usize,
-        sprite: &Sprite,
-        small: bool,
+        w: usize,
+        image: Option<&cat::Image>,
         mood: crate::agent::Mood,
     ) {
-        if self.mono {
-            let (w, h) = if small { (21, 9) } else { (41, 18) };
+        let h = w / 2;
+        if let Some(image) = image {
+            for (i, (glyph, fg, bg)) in image.blocks(w).into_iter().enumerate() {
+                let cell = &mut self.rows[y + i / w][x + i % w];
+                cell.ch.clear();
+                cell.ch.push(glyph);
+                cell.fg = fg;
+                cell.bg = bg;
+            }
+        } else {
             for (i, s) in [
                 "  /\\_/\\  ",
                 cat::tiny(mood),
@@ -247,41 +259,24 @@ impl Frame {
             {
                 self.centered(x, y + (h - 5) / 2 + i, w, s, PAPER, true);
             }
-            self.region(x, y, w, h, Hit::Cat);
-            return;
         }
-        let (w, h, step) = if small {
-            (21, 9, 2)
-        } else {
-            (cat::W, cat::H / 2, 1)
-        };
-        self.pixels(x, y, sprite, (w, h), step);
         self.region(x, y, w, h, Hit::Cat);
     }
-    pub fn pixels(
-        &mut self,
-        x: usize,
-        y: usize,
-        sprite: &Sprite,
-        (w, h): (usize, usize),
-        step: usize,
-    ) {
-        assert!(step > 0 && w.saturating_sub(1) * step < cat::W && 2 * h * step <= cat::H);
-        for dy in 0..h {
-            for dx in 0..w {
-                let (u, v) = (x + dx, y + dy);
-                if u >= self.w || v >= self.h {
-                    continue;
-                }
-                let color = |shift: usize| -> Rgb {
-                    let a = sprite.0[dy * 2 * step + shift * step][dx * step];
-                    if a == 0 { NIGHT } else { a }
+
+    pub fn pixels(&mut self, x: usize, y: usize, sprite: &Sprite) {
+        let opaque = |c| if c == 0 { NIGHT } else { c };
+        let (pairs, rest) = sprite.0.as_chunks::<2>();
+        debug_assert!(rest.is_empty());
+        for (row, pair) in self.rows.iter_mut().skip(y).zip(pairs) {
+            for (cell, (&top, &bottom)) in row.iter_mut().skip(x).zip(pair[0].iter().zip(&pair[1]))
+            {
+                cell.fg = opaque(top);
+                cell.bg = opaque(bottom);
+                cell.ch = if cell.fg == cell.bg {
+                    " ".into()
+                } else {
+                    "▀".into()
                 };
-                let (a, b) = (color(0), color(1));
-                let cell = &mut self.rows[v][u];
-                cell.bg = b;
-                cell.fg = a;
-                cell.ch = if a == b { " ".into() } else { "▀".into() };
             }
         }
     }
@@ -332,9 +327,19 @@ pub fn render(
     prev: Option<&Frame>,
     true_color: bool,
 ) -> io::Result<()> {
-    let old = prev.filter(|prev| prev.w == frame.w && prev.h == frame.h && prev.mono == frame.mono);
-    if old.is_some_and(|p| p.rows == frame.rows && p.cursor == frame.cursor) {
+    let old = prev.filter(|p| {
+        p.w == frame.w
+            && p.h == frame.h
+            && p.mono == frame.mono
+            && p.picture.as_ref().map(|p| &p.region) == frame.picture.as_ref().map(|p| &p.region)
+    });
+    if old.is_some_and(|p| {
+        p.rows == frame.rows && p.cursor == frame.cursor && p.picture == frame.picture
+    }) {
         return Ok(());
+    }
+    if frame.picture.is_some() {
+        queue!(out, BeginSynchronizedUpdate)?;
     }
     queue!(out, Hide)?;
     if old.is_none() {
@@ -345,9 +350,13 @@ pub fn render(
         if old.is_some_and(|p| p.rows[y] == *row) {
             continue;
         }
-        queue!(out, MoveTo(0, y as u16))?;
+        let span = match (&frame.picture, old) {
+            (Some(pic), Some(prev)) => pic.text_span(frame, prev, y),
+            _ => 0..frame.w,
+        };
+        queue!(out, MoveTo(span.start as u16, y as u16))?;
         let mut run = String::new();
-        for c in row {
+        for c in &row[span] {
             if c.ch.is_empty() {
                 continue;
             }
@@ -383,8 +392,14 @@ pub fn render(
             queue!(out, Print(&run))?;
         }
     }
+    if let Some(picture) = &frame.picture {
+        picture.paint(out, frame, old)?;
+    }
     if let Some((x, y)) = frame.cursor {
         queue!(out, MoveTo(x as u16, y as u16), Show)?;
+    }
+    if frame.picture.is_some() {
+        queue!(out, EndSynchronizedUpdate)?;
     }
     out.flush()
 }

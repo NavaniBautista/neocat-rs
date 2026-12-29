@@ -125,6 +125,9 @@ pub async fn engram(cfg: &Config, p: &Project, action: Memory<'_>) -> Result<Str
         "Activa gentleman.engram en neo.toml para conectar la memoria externa"
     );
     let mut cmd = process::command(&cfg.gentleman.bin_engram, &p.root)?;
+    // Local memory operations should not check GitHub for a new release.
+    // Offline update warnings also obscure a fresh project's empty result.
+    cmd.env("ENGRAM_NO_UPDATE_CHECK", "1");
     if let Some(dir) = cfg
         .gentleman
         .datos_engram
@@ -142,6 +145,7 @@ pub async fn engram(cfg: &Config, p: &Project, action: Memory<'_>) -> Result<Str
         );
         cmd.env("ENGRAM_DATA_DIR", dir);
     }
+    let lookup = matches!(action, Memory::Context | Memory::Search(_));
     let args = match action {
         Memory::Activity(text) => vec![
             "save".into(),
@@ -189,10 +193,22 @@ pub async fn engram(cfg: &Config, p: &Project, action: Memory<'_>) -> Result<Str
     };
     cmd.args(args).arg("--project").arg(&p.key);
     let r = process::capture(cmd, 15, 16000).await?;
+    // Engram creates the project on its first save. Match only that specific
+    // empty lookup. A failed save, a different key or a store error must surface.
+    if lookup
+        && r.status.code() == Some(1)
+        && r.stdout.trim().is_empty()
+        && r.stderr.trim() == format!("engram: unknown project: {}", p.key)
+    {
+        return Ok("Todavía no hay recuerdos de este proyecto en Engram.".into());
+    }
     ensure!(r.status.success(), "Engram · {}", r.summary());
     Ok(process::plain(r.stdout.trim()))
 }
 pub async fn gga(cfg: &Config, p: &Project) -> Result<process::Capture> {
+    cfg.modelo
+        .modo_local
+        .route(crate::config::Motor::Servidor)?;
     ensure!(
         !cfg.modelo.nombre.is_empty()
             && cfg

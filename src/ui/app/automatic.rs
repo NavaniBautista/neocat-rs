@@ -1,17 +1,44 @@
 //! A trusted interactive session can answer individual, typed proposals.
-//! The CLI, saved preferences and model never receive the session grant.
+//! The full session grant only comes from the interactive confirmation.
 use super::{App, Kind, Mode, Mood, Overlay, Permission};
 use crate::{agent::PermissionKind, config::Internet, store::clean};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Grant {
+    Manual,
+    Edits,
+    Session,
+}
+
 impl App {
+    pub(super) fn start_editing(&mut self) {
+        if !self.demo && self.cfg.starts_with_edits() && self.mode == Mode::Work {
+            self.auto = Grant::Edits;
+        }
+    }
+
     pub fn auto_active(&self) -> bool {
-        self.auto && self.can_enable_auto()
+        self.auto != Grant::Manual && self.can_enable_auto()
+    }
+
+    pub fn edits_only(&self) -> bool {
+        self.auto == Grant::Edits && self.auto_active()
+    }
+
+    fn authorized(&self, kind: PermissionKind) -> bool {
+        self.eligible(kind)
+            && match self.auto {
+                Grant::Manual => false,
+                Grant::Edits => kind == PermissionKind::RoutineEdit,
+                Grant::Session => true,
+            }
     }
 
     fn can_enable_auto(&self) -> bool {
         self.demo
             || (self.mode == Mode::Work
                 && self.cfg.permisos.edits()
+                && self.cfg.modelo.blocked().is_none()
                 && !self.cfg.modelo.motor.remote())
     }
 
@@ -21,7 +48,7 @@ impl App {
         }
         self.can_enable_auto()
             && match kind {
-                PermissionKind::File => self.cfg.permisos.edits(),
+                PermissionKind::RoutineEdit | PermissionKind::File => self.cfg.permisos.edits(),
                 PermissionKind::Program => self.cfg.permisos.commands(),
                 PermissionKind::Memory => self.cfg.gentleman.engram,
                 PermissionKind::Web => {
@@ -40,7 +67,7 @@ impl App {
     }
 
     pub(crate) fn web_label(&self) -> &'static str {
-        if self.auto && self.eligible(PermissionKind::Web) {
+        if self.cfg.web.modo != Internet::Directo && self.authorized(PermissionKind::Web) {
             "auto"
         } else {
             self.cfg.web.modo.label()
@@ -48,14 +75,29 @@ impl App {
     }
 
     pub(super) fn with_auto_status(&self, report: String) -> String {
-        let status = if self.auto_active() {
-            "Automático activo · F8 para volver al modo manual\n\nPreferencias de la carpeta"
+        let status = if self.edits_only() {
+            "Ediciones automáticas · código y documentos\nPido permiso para archivos especiales y para deshacer. F8 vuelve al modo manual."
+        } else if self.auto_active() {
+            "Automático activo · F8 para volver al modo manual"
         } else if self.can_enable_auto() {
             "Permisos manuales · F8 para automatizar esta sesión"
+        } else if self.cfg.modelo.blocked().is_some() {
+            "Modelo local en pausa · F8 desactivado"
+        } else if self.cfg.modelo.motor.remote() {
+            "Cada envío a NVIDIA requiere tu autorización. F8 solo funciona con un modelo local."
         } else {
-            "F8 requiere un modelo local y permiso para editar"
+            "Solo lectura · F8 requiere permiso para editar"
         };
-        format!("{status}\n\n{report}")
+        let commands = if !self.cfg.permisos.commands() {
+            "bloqueados"
+        } else if self.authorized(PermissionKind::Program) {
+            "automáticos"
+        } else {
+            "pedir permiso"
+        };
+        format!(
+            "Esta sesión · {status}\nComandos · {commands}\n\nPreferencias de la carpeta\n{report}"
+        )
     }
 
     fn auto_details(&self, waiting: bool) -> String {
@@ -86,8 +128,11 @@ impl App {
     }
 
     pub(super) fn toggle_auto(&mut self) {
-        if self.auto {
-            self.auto = false;
+        if self.auto != Grant::Manual
+            && !(self.edits_only()
+                && matches!(self.panel, Some(Overlay::Consent(_) | Overlay::Auto { .. })))
+        {
+            self.auto = Grant::Manual;
             if let Some(req) = self.pending_auto.take() {
                 self.request_permission(req);
             } else if !self.busy() {
@@ -105,7 +150,9 @@ impl App {
         }
         if !self.show_auto_button() {
             if !self.busy() && self.panel.is_none() {
-                let reason = if self.cfg.modelo.motor.remote() {
+                let reason = if let Some(reason) = self.cfg.modelo.blocked() {
+                    reason
+                } else if self.cfg.modelo.motor.remote() {
                     "F8 solo funciona con un modelo local. Pulsa F2 para elegir uno. Los envíos a NVIDIA siempre requieren tu permiso."
                 } else if !self.cfg.permisos.edits() {
                     "Esta carpeta es de solo lectura. Usa /permisos archivos para permitir ediciones o /permisos confirmar para incluir comandos."
@@ -133,9 +180,12 @@ impl App {
             return;
         };
         self.scroll = 0;
-        self.auto = accept
+        if accept
             && self.can_enable_auto()
-            && waiting.as_ref().is_none_or(|req| self.eligible(req.kind));
+            && waiting.as_ref().is_none_or(|req| self.eligible(req.kind))
+        {
+            self.auto = Grant::Session;
+        }
         if let Some(req) = waiting {
             self.request_permission(req);
         } else {
@@ -146,9 +196,11 @@ impl App {
     pub(super) fn request_permission(&mut self, req: Permission) {
         self.scroll = 0;
         self.streaming.clear();
-        if self.auto && self.eligible(req.kind) {
+        if self.authorized(req.kind) {
             let (mood, preview) = match req.kind {
-                PermissionKind::File | PermissionKind::Demo => (Mood::Type, req.detail.as_str()),
+                PermissionKind::RoutineEdit | PermissionKind::File | PermissionKind::Demo => {
+                    (Mood::Type, req.detail.as_str())
+                }
                 PermissionKind::Web => (Mood::Read, req.detail.lines().next().unwrap_or_default()),
                 PermissionKind::Program => (
                     Mood::Test,
@@ -174,7 +226,7 @@ impl App {
             if !self.demo && self.project.take_stop() {
                 return self.cancel();
             }
-            if self.auto && self.eligible(req.kind) {
+            if self.authorized(req.kind) {
                 self.status()?;
                 let _ = req.reply.send(true);
             } else {

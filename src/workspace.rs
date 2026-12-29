@@ -29,6 +29,69 @@ impl Proposal {
     pub fn path(&self) -> &str {
         &self.path
     }
+    /// Narrow opt-in for local source and documentation changes. Removal,
+    /// configuration, startup scripts and instructions need a separate decision.
+    pub(crate) fn routine_edit(&self) -> bool {
+        let Some(after) = &self.after else {
+            return false;
+        };
+        if after.trim().is_empty()
+            || self
+                .before
+                .as_ref()
+                .is_some_and(|s| s.len() > 512 && after.len() * 2 < s.len())
+        {
+            return false;
+        }
+        let path = self.path.to_ascii_lowercase();
+        if path.split(['/', '\\']).any(|part| {
+            (part.starts_with('.') && part != ".")
+                || part.starts_with("settings.")
+                || part.starts_with("config.")
+                || part.contains(".config.")
+                || matches!(
+                    part,
+                    "bin"
+                        | "config"
+                        | "hooks"
+                        | "scripts"
+                        | "startup"
+                        | "agents.md"
+                        | "agents.override.md"
+                        | "claude.md"
+                        | "gemini.md"
+                        | "copilot-instructions.md"
+                        | "skill.md"
+                        | "cmakelists.txt"
+                        | "requirements.txt"
+                        | "build.rs"
+                        | "setup.py"
+                )
+                || [
+                    "credential",
+                    "token",
+                    "secret",
+                    "password",
+                    "passwd",
+                    "private_key",
+                    "apikey",
+                    "api_key",
+                ]
+                .iter()
+                .any(|p| part.contains(p))
+        }) {
+            return false;
+        }
+        const SOURCE: &[&str] = &[
+            "rs", "py", "ts", "tsx", "js", "jsx", "html", "css", "vue", "svelte", "c", "h", "cpp",
+            "hpp", "cs", "go", "java", "kt", "swift", "jl", "hs", "lean", "tex", "md", "txt",
+            "rst",
+        ];
+        Path::new(&path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| SOURCE.contains(&ext))
+    }
     pub fn preview(&self) -> String {
         let a = self.before.as_deref().unwrap_or("");
         let b = self.after.as_deref().unwrap_or("");
@@ -165,19 +228,47 @@ impl Workspace {
             .context("No encuentro el archivo en este proyecto")
     }
     pub fn lines(&self, path: &str, start: usize, count: usize) -> Result<String> {
+        self.lines_with_limit(path, start, count, 12000)
+    }
+    pub(crate) fn lines_with_limit(
+        &self,
+        path: &str,
+        start: usize,
+        count: usize,
+        bytes: usize,
+    ) -> Result<String> {
         let data = self.read(path)?;
         let mut result = String::new();
-        for (i, l) in data
+        let max_lines = if bytes > 12000 { 1600 } else { 400 };
+        let mut rows = data
             .lines()
             .enumerate()
             .skip(start.saturating_sub(1))
-            .take(count.clamp(1, 400))
-        {
-            result.push_str(&format!("{} | {}\n", i + 1, cut(l, 4000)));
-            if result.len() > 12000 {
-                result.push_str("… continúa con otra lectura");
+            .take(count.max(1))
+            .enumerate()
+            .peekable();
+        while let Some((offset, (i, line))) = rows.next() {
+            let prefix = format!("{} | ", i + 1);
+            let reserve = if rows.peek().is_some() { 64 } else { 0 };
+            if offset == max_lines || result.len() + prefix.len() + line.len() + 1 + reserve > bytes
+            {
+                // Retrying the same oversized line would never advance.
+                if result.is_empty() {
+                    let end = "… [línea recortada por longitud]\n";
+                    result.push_str(&prefix);
+                    result.push_str(cut(
+                        line,
+                        bytes.saturating_sub(prefix.len() + end.len() + reserve),
+                    ));
+                    result.push_str(end);
+                    break;
+                }
+                result.push_str(&format!("… continúa la lectura con inicio={}", i + 1));
                 break;
             }
+            result.push_str(&prefix);
+            result.push_str(line);
+            result.push('\n');
         }
         Ok(result)
     }
@@ -283,6 +374,37 @@ fn proposal(path: &str, before: Option<String>, text: String) -> Result<Proposal
 #[cfg(test)]
 mod tests {
     use super::windows_name;
+    #[test]
+    fn las_ediciones_habituales_excluyen_borrados_y_configuracion() {
+        let mut p = super::proposal("src/lib.rs", None, "código".into()).unwrap();
+        assert!(p.routine_edit());
+        for file in [
+            "build.rs",
+            "Cargo.toml",
+            "config/mod.rs",
+            "scripts/actualizar.py",
+            "bin/neo",
+            "clave_api_key.txt",
+            "AGENTS.md",
+            r"docs\AGENTS.md",
+            r"config\opciones.py",
+            "docs/AGENTS.override.md",
+            "GEMINI.md",
+            "copilot-instructions.md",
+            "VITE.CONFIG.JS",
+            "tarea.sh",
+            "requirements.txt",
+        ] {
+            p.path = file.into();
+            assert!(!p.routine_edit(), "{file}");
+        }
+        p.path = "docs/prueba.md".into();
+        assert!(p.routine_edit());
+        p.before = Some("dato".repeat(200));
+        assert!(!p.routine_edit());
+        p.after = None;
+        assert!(!p.routine_edit());
+    }
     #[test]
     fn rechaza_alias_y_dispositivos_de_windows() {
         for name in [

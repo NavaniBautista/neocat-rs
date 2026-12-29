@@ -206,7 +206,9 @@ impl Setting {
             }
             Self::Automation(mode) => {
                 journal.automation = Some(*mode);
-                journal.internet = None;
+                if *mode != Automation::Activar || journal.internet != Some(Internet::Directo) {
+                    journal.internet = None;
+                }
             }
         }
     }
@@ -229,17 +231,46 @@ impl Setting {
             Self::Web(Internet::Automatico) => {
                 "Web automática. Podré enviar tus términos a los sitios permitidos. Si el modelo agrega datos, te preguntaré en modo manual."
             }
+            Self::Web(Internet::Directo) => {
+                "Buscaré sin pedir permiso en los sitios permitidos. Podrán recibir términos y direcciones que el modelo añada a la consulta. Los filtros de privacidad tienen límites. Los permisos de archivos, comandos y NVIDIA se mantienen."
+            }
             Self::Web(Internet::Pregunta) => "Pediré autorización para cada consulta web.",
             Self::Web(Internet::Apagado) => "Apagaré las consultas web para esta carpeta.",
             Self::Profile(Profile::Lectura) => "Solo podré consultar archivos.",
             Self::Profile(Profile::Archivos) => {
-                "Perfil archivos. Podré proponerte crear, editar y deshacer cambios dentro del proyecto. Empezarás en modo manual."
+                "Perfil archivos. Podré proponerte crear, editar y deshacer cambios dentro del proyecto. Este cambio desactiva F8 en la sesión actual."
             }
             Self::Profile(Profile::Confirmar) => {
-                "Perfil confirmar. Podré proponer ediciones y ejecutar comandos, GGA y servidores MCP con tu cuenta. Los programas pueden salir de la carpeta y acceder a la red. Empezarás en modo manual."
+                "Perfil confirmar. Podré proponer ediciones y ejecutar comandos, GGA y servidores MCP con tu cuenta. Los programas pueden salir de la carpeta y acceder a la red. Este cambio desactiva F8 en la sesión actual."
             }
         }.into()
     }
+}
+
+/// The CLI can report what will happen on startup. Only the running chat
+/// knows whether the user has granted or revoked permissions with F8.
+pub fn startup_report(c: &Config, j: &Journal) -> String {
+    let edits = if c.starts_with_edits() {
+        "ediciones automáticas de código y documentos"
+    } else if !c.permisos.edits() {
+        "solo lectura"
+    } else {
+        "ediciones con autorización"
+    };
+    let commands = if c.permisos.commands() {
+        "pedir permiso"
+    } else {
+        "bloqueados"
+    };
+    let special = if c.starts_with_edits() {
+        "\nArchivos especiales · pedir permiso"
+    } else {
+        ""
+    };
+    format!(
+        "Al abrir el chat · {edits}{special}\nComandos · {commands}\n\n{}",
+        automation_report(c, j)
+    )
 }
 
 pub fn automation_report(c: &Config, j: &Journal) -> String {

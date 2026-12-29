@@ -27,6 +27,32 @@ pub fn unique() -> String {
         N.fetch_add(1, Ordering::Relaxed)
     )
 }
+
+pub(crate) const PROMPT_PREFIX: &str = ".consulta-";
+
+// Normal exits drop the prompt immediately. After a power loss only the
+// holder of the project lock can know that no other session is using it.
+fn remove_interrupted_prompts(state: &Path) {
+    let Ok(entries) = fs::read_dir(state) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|s| s.strip_prefix(PROMPT_PREFIX)) else {
+            continue;
+        };
+        let mut parts = id.split('-');
+        if (0..3).all(|_| {
+            parts
+                .next()
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        }) && parts.next().is_none()
+            && entry.file_type().is_ok_and(|kind| kind.is_file())
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
 pub fn cut(text: &str, n: usize) -> &str {
     &text[..text.floor_char_boundary(n.min(text.len()))]
 }
@@ -164,6 +190,7 @@ impl Project {
             fs::read(&path)? == self.root.as_os_str().as_encoded_bytes(),
             "El proyecto guardado ya tiene otra raíz"
         );
+        remove_interrupted_prompts(&self.state);
         let _ = fs::remove_file(self.state.join("parar"));
         Ok(Lease {
             file: f,

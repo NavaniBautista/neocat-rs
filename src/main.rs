@@ -3,7 +3,7 @@ use clap::{Parser, Subcommand};
 use neocat_rs::{
     agent::{Job, Mode},
     cli,
-    config::{Motor, Paths},
+    config::{LocalMode, Motor, Paths},
     config::{executable, expand},
     gentle, model,
     store::{Project, clean},
@@ -46,6 +46,9 @@ enum Action {
         mic: bool,
         #[arg(long)]
         sin_mic: bool,
+        /// Solo lee los últimos errores de detención de Windows, también desde WSL.
+        #[arg(long, conflicts_with = "mic")]
+        windows: bool,
     },
     /// Dictado y transcripción locales.
     Voz {
@@ -80,6 +83,10 @@ enum Action {
         #[arg(value_enum)]
         modo: Option<neocat_rs::config::Automation>,
     },
+    /// Muestra el contexto, la respuesta máxima y las acciones por turno.
+    Contexto,
+    /// Enumera lo que puede hacer el modelo en la carpeta actual.
+    Capacidades,
     /// Muestra el acceso del sistema y elige un perfil para esta carpeta.
     Permisos {
         #[arg(value_enum)]
@@ -92,7 +99,7 @@ enum Action {
     },
     /// Ajusta las lecturas de sitios permitidos para esta carpeta.
     Internet {
-        #[arg(value_parser=["pregunta","automatico","apagado","cambiar","permitir","bloquear"])]
+        #[arg(value_parser=["pregunta","automatico","directo","apagado","cambiar","permitir","bloquear"])]
         modo: Option<String>,
         /// Un dominio exacto para permitir o bloquear, por ejemplo docs.rs.
         dominio: Option<String>,
@@ -198,6 +205,10 @@ enum Voz {
 }
 async fn run() -> Result<()> {
     let args = Cli::parse();
+    if matches!(args.comando, Some(Action::Doctor { windows: true, .. })) {
+        println!("{}", clean(&cli::windows_events().await?));
+        return Ok(());
+    }
     let paths = Paths::discover()?;
     if let Some(Action::Instalar {
         aplicar,
@@ -239,6 +250,8 @@ async fn run() -> Result<()> {
                 | Action::Permisos { .. }
                 | Action::Gentleman { .. }
                 | Action::Automatico { .. }
+                | Action::Contexto
+                | Action::Capacidades
                 | Action::Pensar { .. }
         )
     ) {
@@ -251,6 +264,10 @@ async fn run() -> Result<()> {
             return neocat_rs::ui::run(cfg, p, false).await;
         }
         Some(Action::Demo) => return neocat_rs::ui::run(cfg, p, true).await,
+        Some(Action::Contexto) => model::context_report(&cfg, &p.journal()?),
+        Some(Action::Capacidades) => {
+            neocat_rs::agent::capabilities(&cfg, &p, &p.journal()?, Mode::Work)
+        }
         Some(Action::Tmux) => return neocat_rs::ui::tmux(&p, &cfg),
         Some(Action::Voz { accion }) => match accion {
             Voz::Estado => voice::info(&cfg.voz),
@@ -278,7 +295,14 @@ async fn run() -> Result<()> {
         },
         Some(Action::Doctor { mic, .. }) => {
             let ready = |v: bool| if v { "disponible" } else { "no disponible" };
-            let local = model::health(&cfg).await.is_ok();
+            let local =
+                cfg.modelo.modo_local == LocalMode::Normal && model::health(&cfg).await.is_ok();
+            let server = match cfg.modelo.modo_local {
+                LocalMode::Normal => ready(local),
+                LocalMode::Pausa => "en pausa",
+                LocalMode::Cpu => "desactivado en modo CPU",
+                LocalMode::Hibrido => "desactivado en modo híbrido",
+            };
             let gguf =
                 executable(&cfg.modelo.binario).is_some() && expand(&cfg.modelo.pesos).is_file();
             let mut report = format!(
@@ -286,12 +310,24 @@ async fn run() -> Result<()> {
                 p.name,
                 cfg.modelo.motor.label(),
                 paths.config.display(),
-                ready(local),
-                ready(gguf),
+                server,
+                if cfg.modelo.modo_local == LocalMode::Pausa {
+                    "en pausa"
+                } else {
+                    ready(gguf)
+                },
                 model::credential(&cfg).label(),
                 voice::info(&cfg.voz),
                 gentle::inventory(&cfg)
             );
+            if cfg.modelo.hybrid() {
+                let device = model::cuda_device(&cfg.modelo).await;
+                let status = device.map_or_else(
+                    || "CUDA no disponible · se usará CPU".to_owned(),
+                    |id| format!("{id} disponible · GPU + RAM"),
+                );
+                report.push_str(&format!("\n\n{} · {status}", cfg.modelo.display_name()));
+            }
             if mic {
                 report.push_str(&format!(
                     "\n{}",
@@ -306,7 +342,15 @@ async fn run() -> Result<()> {
                 ready(executable(&cfg.web.bin_curl).is_some())
             ));
             report.push_str(&format!("\n\n{}", neocat_rs::access::report(&cfg, &p)));
-            if !local && !gguf {
+            report.push_str(&format!(
+                "\n\n{}",
+                model::context_report(&cfg, &p.journal()?)
+            ));
+            if (cfg.modelo.cpu_only() || cfg.modelo.hybrid()) && !gguf {
+                report.push_str(
+                    "\nConfigura los pesos y llama-completion en neo.toml para usar la CPU.",
+                );
+            } else if cfg.modelo.modo_local == LocalMode::Normal && !local && !gguf {
                 report.push_str(
                     "\nConfigura los pesos y llama-completion en neo.toml o inicia llama-server.",
                 );
@@ -367,7 +411,7 @@ async fn run() -> Result<()> {
                 p.persist(&j)?;
             }
             j.preferences(&mut cfg);
-            neocat_rs::access::automation_report(&cfg, &j)
+            neocat_rs::access::startup_report(&cfg, &j)
         }
         Some(Action::Permisos { perfil }) => {
             if let Some(profile) = perfil {

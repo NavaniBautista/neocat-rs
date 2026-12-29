@@ -2,8 +2,8 @@ pub mod app;
 pub mod brand;
 pub mod cat;
 pub mod editor;
-mod kitten;
 pub mod screen;
+mod sixel;
 pub mod svg;
 pub mod view;
 use crate::{
@@ -98,7 +98,9 @@ pub async fn run(cfg: Config, p: Project, demo: bool) -> Result<()> {
     #[cfg(unix)]
     let mut interrupted = signal(SignalKind::interrupt())?;
     let mono = env::var_os("NO_COLOR").is_some();
-    let true_color = env::var("COLORTERM").is_ok_and(|s| s == "truecolor" || s == "24bit")
+    let graphics = !mono && sixel::enabled();
+    let true_color = graphics
+        || env::var("COLORTERM").is_ok_and(|s| s == "truecolor" || s == "24bit")
         || env::var("TERM").is_ok_and(|v| v.contains("direct"));
     let mut prev: Option<screen::Frame> = None;
     let mut buf = Vec::new();
@@ -156,7 +158,10 @@ pub async fn run(cfg: Config, p: Project, demo: bool) -> Result<()> {
             || old_time != a.elapsed
             || (old_tick != a.tick && active)
         {
-            let f = view::view(&a, usize::from(size.0), usize::from(size.1), mono);
+            let mut f = view::view(&a, usize::from(size.0), usize::from(size.1), mono);
+            if graphics {
+                f.picture = sixel::Picture::for_frame(&f, &a);
+            }
             screen::render(&mut buf, &f, prev.as_ref(), true_color)?;
             if !buf.is_empty() {
                 let mut out = io::stdout().lock();

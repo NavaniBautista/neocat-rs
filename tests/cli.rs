@@ -74,6 +74,58 @@ fn memoria_y_plan_por_carpeta() {
 }
 
 #[test]
+fn al_reabrir_limpia_solo_consultas_interrumpidas_del_proyecto_libre() {
+    use neocat_rs::{config::Paths, store::Project};
+
+    let lab = Lab::new();
+    let paths = Paths {
+        config: lab.0.join("home/neo.toml"),
+        state: lab.0.join("home/datos"),
+    };
+    let p = Project::at(&paths, &lab.0.join("uno")).unwrap();
+    lab.ok("uno", &["recordar", "Nota anterior al reinicio"]);
+    let diary = p.state.join("diario.json");
+    let saved = fs::read(&diary).unwrap();
+    let lease = p.lock().unwrap();
+    let prompt = p.state.join(".consulta-12345-42-0");
+    fs::write(&prompt, "Consulta de prueba").unwrap();
+    let keep = [
+        p.root.join(".consulta-12345-42-0"),
+        p.state.join(".consulta-1-2-3.txt"),
+        p.state.join(".consulta-1--3"),
+        p.state.join(".consulta-1-2-3-4"),
+        p.state.join(".guardando-1-2-3"),
+    ];
+    for path in &keep {
+        fs::write(path, "Conservar").unwrap();
+    }
+    fs::create_dir(p.state.join(".consulta-1-2-3")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&diary, p.state.join(".consulta-1-2-4")).unwrap();
+    let blocked = lab
+        .cmd("uno")
+        .args(["recordar", "Otra nota"])
+        .output()
+        .unwrap();
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("Ya estoy en esta carpeta"));
+    assert!(prompt.is_file());
+    drop(lease);
+
+    lab.ok("dos", &["recordar", "Otro proyecto"]);
+    assert!(prompt.is_file());
+    let _lease = p.lock().unwrap();
+    assert!(!prompt.exists());
+    assert_eq!(fs::read(&diary).unwrap(), saved);
+    assert!(p.state.join(".consulta-1-2-3").is_dir());
+    #[cfg(unix)]
+    assert!(p.state.join(".consulta-1-2-4").is_symlink());
+    for path in keep {
+        assert_eq!(fs::read_to_string(path).unwrap(), "Conservar");
+    }
+}
+
+#[test]
 fn estado_es_json_sin_transcripcion() {
     let l = Lab::new();
     let s = l.ok("uno", &["estado", "--json"]);
@@ -422,4 +474,188 @@ fn el_instalador_automatico_muestra_el_plan_y_conserva_el_toml() {
     assert!(!out.status.success());
     assert_eq!(fs::read_to_string(&file).unwrap(), custom);
     assert!(l.ok("uno", &["internet"]).contains("Web · apagada"));
+}
+
+#[test]
+fn web_directa_es_persistente_por_carpeta_y_no_activa_otros_permisos() {
+    let l = Lab::new();
+    let path = l.0.join("home/neo.toml");
+    let config = "permisos='lectura'\n[modelo]\nmodo_local='pausa'\n[web]\nmodo='automatico'\n";
+    fs::write(&path, config).unwrap();
+    let report = l.ok("uno", &["internet", "directo"]);
+    assert!(report.contains("Web · directa") && report.contains("sin pedir permiso"));
+    assert!(!report.contains("Si el modelo agrega datos, te pregunto"));
+    assert_eq!(l.ok("uno", &["internet"]), report);
+    assert!(l.ok("dos", &["internet"]).contains("Web · auto"));
+    assert!(l.ok("uno", &["capacidades"]).contains("Busca en internet"));
+    let profile = l.ok("uno", &["automatico"]);
+    assert!(profile.contains("Comandos · bloqueados") && profile.contains("Seguimiento · apagado"));
+    l.ok("uno", &["automatico", "activar"]);
+    assert!(l.ok("uno", &["internet"]).contains("Web · directa"));
+    l.ok("uno", &["internet", "pregunta"]);
+    assert!(l.ok("uno", &["internet"]).contains("Web · pregunta"));
+    l.ok("uno", &["internet", "directo"]);
+    l.ok("uno", &["automatico", "local"]);
+    assert!(l.ok("uno", &["internet"]).contains("Web · apagada"));
+    assert_eq!(fs::read_to_string(path).unwrap(), config);
+}
+
+#[test]
+#[cfg(unix)]
+fn doctor_hibrido_detecta_cuda_sin_pesos_ni_crear_diario_y_distingue_la_nube() {
+    use std::os::unix::fs::PermissionsExt;
+    let l = Lab::new();
+    let probe = l.0.join("motor-gpu");
+    fs::write(&probe, "#!/bin/sh\n[ \"$*\" = '--offline --list-devices' ] || exit 3\necho '  CUDA0: NVIDIA de prueba'\necho prueba >> \"$0.visitas\"\n").unwrap();
+    fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        l.0.join("home/neo.toml"),
+        format!(
+            "[modelo]\nmodo_local='hibrido'\nbinario_gpu='{}'\ncontexto=131072\nmax_tokens=32768\n",
+            probe.display()
+        ),
+    )
+    .unwrap();
+    let context = l.ok("uno", &["contexto"]);
+    assert!(
+        context.contains("Qwen 3.6")
+            && context.contains("16384 tokens")
+            && context.contains("GPU + RAM")
+    );
+    let doctor = l.ok("uno", &["doctor", "--sin-mic"]);
+    assert!(doctor.contains("CUDA0 disponible") && doctor.contains("desactivado en modo híbrido"));
+    let cpu = l.ok("uno", &["--modelo", "gguf", "doctor", "--sin-mic"]);
+    assert!(cpu.contains("Modo CPU") && cpu.contains("8192 tokens") && !cpu.contains("CUDA0"));
+    let cloud = l.ok("uno", &["--modelo", "nvidia", "contexto"]);
+    assert!(
+        cloud.contains("131072 tokens") && !cloud.contains("Qwen") && !cloud.contains("GPU + RAM")
+    );
+    assert_eq!(
+        fs::read_to_string(l.0.join("motor-gpu.visitas")).unwrap(),
+        "prueba\n"
+    );
+    assert!(!l.0.join("home/datos").exists());
+}
+
+#[test]
+fn la_pausa_se_aplica_tambien_al_elegir_un_motor_desde_la_terminal() {
+    let l = Lab::new();
+    let path = l.0.join("home/neo.toml");
+    let config = "[modelo]\nmodo_local='pausa'\ncontexto=131072\nmax_tokens=32768\n";
+    fs::write(&path, config).unwrap();
+    let doctor = l.ok("uno", &["doctor", "--sin-mic"]);
+    assert!(doctor.contains("Servidor local · en pausa"));
+    assert!(doctor.contains("GGUF y llama-completion · en pausa"));
+    assert!(!doctor.contains("inicia llama-server"));
+    assert!(l.ok("uno", &["contexto"]).contains("en pausa"));
+    for motor in ["auto", "servidor", "gguf"] {
+        let out = l
+            .cmd("uno")
+            .args(["--modelo", motor, "preguntar", "texto privado"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty());
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(error.contains("en pausa") && !error.contains("texto privado"));
+    }
+    l.ok("uno", &["recordar", "Sigue disponible"]);
+    assert!(l.ok("uno", &["memoria"]).contains("Sigue disponible"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), config);
+    for mode in ["pausa", "cpu"] {
+        fs::write(&path, config.replace("pausa", mode)).unwrap();
+        let remote = l.ok("uno", &["--modelo", "nvidia", "contexto"]);
+        assert!(remote.contains("131072 tokens") && remote.contains("remotos"));
+        assert!(!remote.contains("pausa") && !remote.contains("CPU"));
+    }
+    fs::write(&path, "[modelo]\nmodo_local='incorrecto'").unwrap();
+    assert!(
+        !l.cmd("uno")
+            .arg("contexto")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn contexto_informa_los_limites_sin_iniciar_un_modelo() {
+    let lab = Lab::new();
+    let path = lab.0.join("home/neo.toml");
+    fs::write(
+        &path,
+        "[modelo]\ncontexto = 131072\nmax_tokens = 32768\nlimite_pasos = 32\npensar = true\nahorrar_memoria = true\nhilos_maximos = 1\n",
+    )
+    .unwrap();
+    let s = lab.ok("uno", &["contexto"]);
+    for item in [
+        "131072 tokens",
+        "Entrada máxima · 97280 tokens",
+        "Margen de formato · 1024 tokens",
+        "32768 tokens",
+        "Acciones por turno · 32",
+        "Razonamiento · máximo",
+        "GGUF local · ahorro de memoria activo · 1 hilo de CPU",
+    ] {
+        assert!(s.contains(item), "{s}");
+    }
+    assert!(!lab.0.join("home/datos").exists());
+    let server = lab.ok("uno", &["--modelo", "servidor", "contexto"]);
+    assert!(server.contains("El servidor aplica sus propios límites"));
+    assert!(!server.contains("GGUF local"));
+    let gguf = lab.ok("uno", &["--modelo", "gguf", "contexto"]);
+    assert!(gguf.contains("ahorro de memoria activo") && !gguf.contains("servidor"));
+    assert!(
+        !lab.ok("uno", &["--modelo", "nvidia", "contexto"])
+            .contains("Razonamiento")
+    );
+    fs::write(&path, "[modelo]\ncontexto=32768\nmax_tokens=32768").unwrap();
+    let out = lab.cmd("uno").arg("contexto").output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("contexto"));
+}
+
+#[test]
+fn automatico_anticipa_el_inicio_segun_el_perfil_y_el_motor() {
+    let l = Lab::new();
+    fs::write(
+        l.0.join("home/neo.toml"),
+        "[ui]\nauto_ediciones = true\n[gentleman]\nautomatico = true\n",
+    )
+    .unwrap();
+    let active = l.ok("uno", &["automatico"]);
+    assert!(active.contains("Al abrir el chat · ediciones automáticas"));
+    assert!(active.contains("Comandos · pedir permiso"));
+    let cloud = l.ok("uno", &["--modelo", "nvidia", "automatico"]);
+    assert!(!cloud.contains("ediciones automáticas"));
+    l.ok("uno", &["permisos", "archivos"]);
+    let files = l.ok("uno", &["automatico"]);
+    assert!(files.contains("ediciones automáticas") && files.contains("Comandos · bloqueados"));
+    l.ok("uno", &["permisos", "lectura"]);
+    let read = l.ok("uno", &["automatico"]);
+    assert!(read.contains("solo lectura") && !read.contains("ediciones automáticas"));
+    assert!(
+        !l.ok("dos", &["automatico", "apagar"])
+            .contains("ediciones automáticas")
+    );
+}
+
+#[test]
+fn capacidades_distingue_consulta_edicion_y_pasarela() {
+    let l = Lab::new();
+    let normal = l.ok("uno", &["capacidades"]);
+    assert!(normal.contains("Crear y editar") && normal.contains("Ejecutar programas"));
+    l.ok("uno", &["permisos", "lectura"]);
+    let read = l.ok("uno", &["capacidades"]);
+    assert!(
+        read.contains("leer archivos")
+            && !read.contains("Crear y editar")
+            && !read.contains("Ejecutar programas")
+    );
+    let remote = l.ok("dos", &["--modelo", "nvidia", "capacidades"]);
+    assert!(
+        remote.contains("autorización")
+            && !remote.contains("skills disponibles")
+            && !remote.contains("Web ·")
+    );
 }

@@ -1,7 +1,7 @@
 use crate::{
-    config::{Config, Motor, expand},
+    config::{Config, Model, Motor, expand},
     process::{capture, command},
-    store::{clean, create_private, cut, unique},
+    store::{PROMPT_PREFIX, clean, create_private, cut, unique},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,10 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+
+mod context;
+pub use context::{MAX_REQUEST_BYTES, context_report};
+pub(crate) use context::{add_history, fit_context};
 
 const MAX_RESPONSE: usize = 4 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,10 +54,28 @@ struct Stream {
     text: String,
     calls: BTreeMap<usize, Fragment>,
     bytes: usize,
+    event_budget: usize,
+    payload: usize,
+    thinking_tag: bool,
     done: bool,
     finished: bool,
 }
 impl Stream {
+    fn new(tokens: u32) -> Self {
+        // Servers commonly send one complete SSE envelope for each token.
+        // Keep that overhead separate from the cap on text and tool data.
+        Self {
+            event_budget: tokens as usize * 512,
+            ..Self::default()
+        }
+    }
+
+    fn account(&mut self, data: &str) -> Result<()> {
+        self.payload += data.len();
+        ensure!(self.payload <= MAX_RESPONSE, "La respuesta supera 4 MiB");
+        Ok(())
+    }
+
     fn delta(&mut self, v: &Value, emit: &mut impl FnMut(&str)) -> Result<()> {
         if let Some(e) = v.get("error") {
             bail!(
@@ -76,8 +98,13 @@ impl Stream {
         }
         let delta = choice.get("delta").unwrap_or(&choice["message"]);
         if let Some(s) = delta["content"].as_str() {
+            self.account(s)?;
+            let from = self
+                .text
+                .floor_char_boundary(self.text.len().saturating_sub("<think>".len() - 1));
             self.text.push_str(s);
-            if !self.text.contains("<think>") {
+            self.thinking_tag |= self.text[from..].contains("<think>");
+            if !self.thinking_tag {
                 emit(s);
             }
         }
@@ -85,31 +112,42 @@ impl Stream {
             for (i, c) in calls.iter().enumerate() {
                 let idx = c["index"].as_u64().unwrap_or(i as u64) as usize;
                 ensure!(idx < 16, "Demasiadas acciones en la respuesta");
+                let id = c["id"].as_str();
+                let name = c["function"]["name"].as_str().unwrap_or("");
+                let arg = &c["function"]["arguments"];
+                let object = arg.is_object().then(|| arg.to_string());
+                let args = arg.as_str().or(object.as_deref()).unwrap_or("");
+                self.account(id.unwrap_or(""))?;
+                self.account(name)?;
+                self.account(args)?;
                 let t = self.calls.entry(idx).or_default();
-                if let Some(id) = c["id"].as_str() {
+                if let Some(id) = id {
                     t.id = id.into();
                 }
-                t.name
-                    .push_str(c["function"]["name"].as_str().unwrap_or(""));
-                if let Some(arg) = c["function"].get("arguments") {
-                    if let Some(s) = arg.as_str() {
-                        t.args.push_str(s)
-                    } else if arg.is_object() {
-                        t.args.push_str(&arg.to_string());
-                    }
-                }
+                t.name.push_str(name);
+                t.args.push_str(args);
             }
         }
         Ok(())
     }
     fn push(&mut self, bytes: &[u8], emit: &mut impl FnMut(&str)) -> Result<()> {
         self.bytes += bytes.len();
-        ensure!(self.bytes <= MAX_RESPONSE, "La respuesta supera 4 MiB");
+        ensure!(
+            self.bytes <= MAX_RESPONSE + self.event_budget,
+            "El flujo de respuesta superó el límite de datos."
+        );
+        let mut search = self.pending.len();
         self.pending.extend_from_slice(bytes);
         let mut start = 0;
-        while let Some(n) = self.pending[start..].iter().position(|b| *b == b'\n') {
-            let line = std::str::from_utf8(&self.pending[start..start + n])?.trim();
-            start += n + 1;
+        while let Some(n) = self.pending[search..].iter().position(|b| *b == b'\n') {
+            let end = search + n;
+            ensure!(
+                end - start <= MAX_RESPONSE,
+                "Evento de respuesta demasiado grande"
+            );
+            let line = std::str::from_utf8(&self.pending[start..end])?.trim();
+            start = end + 1;
+            search = start;
             if let Some(data) = line.strip_prefix("data:") {
                 let data = data.trim();
                 if data == "[DONE]" {
@@ -124,6 +162,10 @@ impl Stream {
             }
         }
         self.pending.drain(..start);
+        ensure!(
+            self.pending.len() <= MAX_RESPONSE,
+            "Evento de respuesta demasiado grande"
+        );
         Ok(())
     }
     fn finish(self) -> Result<Answer> {
@@ -286,6 +328,7 @@ fn gateway_token(cfg: &Config) -> Result<String> {
 }
 
 pub async fn health(cfg: &Config) -> Result<()> {
+    cfg.modelo.modo_local.route(Motor::Servidor)?;
     let req = client(cfg)?
         .get(format!("{}/models", cfg.modelo.url.trim_end_matches('/')))
         .timeout(Duration::from_secs(2));
@@ -328,7 +371,7 @@ async fn http(
         .get("content-type")
         .and_then(|h| h.to_str().ok())
         .is_some_and(|s| s.starts_with("application/json"));
-    let mut stream = Stream::default();
+    let mut stream = Stream::new(cfg.modelo.max_tokens);
     if json_mode {
         let mut data = vec![];
         while let Some(chunk) = response.chunk().await? {
@@ -459,6 +502,13 @@ fn decode_gguf(raw: &str) -> Result<Answer> {
 }
 
 struct PromptFile(PathBuf);
+impl PromptFile {
+    fn new(state: &Path, input: &str) -> Result<Self> {
+        let path = state.join(format!("{PROMPT_PREFIX}{}", unique()));
+        create_private(&path, input.as_bytes())?;
+        Ok(Self(path))
+    }
+}
 impl Drop for PromptFile {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
@@ -482,17 +532,85 @@ async fn gguf(cfg: &Config, state: &Path, messages: &[Value], tools: &[Value]) -
     answer
 }
 
+/// Ask the selected runtime about devices without reading weights, the
+/// project, or the prompt. CUDA initialization can fail with exit code 0.
+pub async fn cuda_device(m: &Model) -> Option<String> {
+    if !m.hybrid() {
+        return None;
+    }
+    // A first-use doctor check may run before a project directory exists
+    // in the state store. Only the runtime directory is needed here.
+    let program = crate::config::executable(m.gpu_program())?;
+    let mut cmd = command(&program, program.parent()?).ok()?;
+    cmd.args(["--offline", "--list-devices"]);
+    let output = capture(cmd, 10, 8192).await.ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    output
+        .stdout
+        .lines()
+        .chain(output.stderr.lines())
+        .find_map(|line| {
+            let (device, _) = line.trim_start().split_once(':')?;
+            let index = device.strip_prefix("CUDA")?;
+            (!index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| device.to_owned())
+        })
+}
+
+// The vocabulary helper stays on the CPU even in hybrid mode.
+fn llama_command(
+    m: &Model,
+    program: &Path,
+    state: &Path,
+    tokenize: bool,
+) -> Result<tokio::process::Command> {
+    m.modo_local.route(m.motor)?;
+    let mut cmd = command(program, state)?;
+    if m.cpu_only() || m.hybrid() {
+        // Avoid busy-waiting between small batches on a constrained VM.
+        let threads = m.gguf_threads().to_string();
+        cmd.env("OMP_NUM_THREADS", &threads)
+            .env("OMP_THREAD_LIMIT", &threads)
+            .env("OMP_WAIT_POLICY", "PASSIVE")
+            .env("GOMP_SPINCOUNT", "0");
+        if m.hybrid() && !tokenize {
+            cmd.args(["--fit", "on", "--fit-target", "3072", "--no-repack"]);
+        } else {
+            cmd.env("CUDA_VISIBLE_DEVICES", "-1").args([
+                "--device",
+                "none",
+                "--gpu-layers",
+                "0",
+                "--fit",
+                "off",
+                "--no-kv-offload",
+                "--no-op-offload",
+                "--no-repack",
+            ]);
+        }
+    }
+    Ok(cmd)
+}
+
 async fn gguf_once(cfg: &Config, state: &Path, input: &str) -> Result<Answer> {
     let m = &cfg.modelo;
     let model = expand(&m.pesos);
     ensure!(
         model.is_file(),
-        "Faltan los pesos de Qwen en {}. Configura modelo.pesos o inicia el servidor local.",
+        "Faltan los pesos de {} en {}. Revisa modelo.pesos.",
+        m.display_name(),
         model.display()
     );
-    let mut cmd = command(&m.binario, state)?;
-    let file = PromptFile(state.join(format!(".consulta-{}", unique())));
-    create_private(&file.0, input.as_bytes())?;
+    let program = if m.hybrid() {
+        m.gpu_program()
+    } else {
+        &m.binario
+    };
+    let mut cmd = llama_command(m, program, state, false)?;
+    let file = PromptFile::new(state, input)?;
+    let threads = m.gguf_threads();
     cmd.args([
         "--offline",
         "--no-warmup",
@@ -501,25 +619,41 @@ async fn gguf_once(cfg: &Config, state: &Path, input: &str) -> Result<Answer> {
         "--no-escape",
         "--color",
         "off",
-        "--fit",
-        "on",
-        "--fit-target",
-        "1536",
-        "-t",
-        "8",
-        "-tb",
-        "12",
-        "--ctx-size",
-        "32768",
-        "--temp",
-        "0.2",
-        "-n",
-    ])
-    .arg(m.max_tokens.to_string())
-    .arg("-m")
-    .arg(&model)
-    .arg("-f")
-    .arg(&file.0);
+    ]);
+    let limited = m.cpu_only() || m.hybrid();
+    if limited {
+        cmd.args([
+            "-b",
+            "256",
+            "-ub",
+            "128",
+            "--poll",
+            "0",
+            "--poll-batch",
+            "0",
+        ]);
+    } else {
+        cmd.args(["--fit", "on", "--fit-target", "1536"]);
+    }
+    cmd.arg("-t")
+        .arg(threads.min(8).to_string())
+        .arg("-tb")
+        .arg(threads.to_string())
+        .args(["--no-context-shift", "--ctx-size"])
+        .arg(m.window().to_string());
+    if m.ahorrar_memoria && !limited {
+        // Avoid a second copy of repacked CPU weights on each invocation.
+        cmd.arg("--no-repack");
+    }
+    if m.hybrid() || m.window() > 32768 {
+        cmd.args(["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"]);
+    }
+    cmd.args(["--temp", "0.2", "-n"])
+        .arg(m.output_limit().to_string())
+        .arg("-m")
+        .arg(&model)
+        .arg("-f")
+        .arg(&file.0);
     let out = capture(cmd, m.espera_seg, 512 * 1024).await?;
     ensure!(
         out.status.success(),
@@ -527,11 +661,10 @@ async fn gguf_once(cfg: &Config, state: &Path, input: &str) -> Result<Answer> {
         out.status,
         cut(&clean(&out.stderr), 300)
     );
-    let raw = if m.pensar && !out.stdout.contains("</think>") {
+    let raw = out.stdout.trim();
+    if m.pensar && !raw.is_empty() && !raw.contains("</think>") {
         bail!("El modelo agotó sus tokens pensando. Usa Ctrl+T para cambiar al modo rápido.")
-    } else {
-        &out.stdout
-    };
+    }
     decode_gguf(raw)
 }
 
@@ -542,7 +675,7 @@ pub async fn complete(
     tools: &[Value],
     mut emit: impl FnMut(&str),
 ) -> Result<Answer> {
-    match cfg.modelo.motor {
+    match cfg.modelo.modo_local.route(cfg.modelo.motor)? {
         Motor::Gguf => gguf(cfg, state, messages, tools).await,
         Motor::Servidor | Motor::Nvidia => http(cfg, messages, tools, &mut emit)
             .await
@@ -612,6 +745,37 @@ mod tests {
         let ans = stream.finish().unwrap();
         assert_eq!(seen, "¡México!");
         assert_eq!(ans.calls[0].argumentos["ruta"], "x");
+    }
+    #[test]
+    fn recibe_32k_eventos_sin_confundir_el_formato_con_la_respuesta() {
+        let frame = json!({
+            "id":"prueba-contexto","model":"qwen3.6","object":"chat.completion.chunk",
+            "choices":[{"index":0,"delta":{"content":"ñ"},"finish_reason":null}]
+        });
+        let data = format!("data: {frame}\r\n\r\n").repeat(32768);
+        assert!(data.len() > MAX_RESPONSE);
+        let mut stream = Stream::new(32768);
+        let mut seen = String::new();
+        for chunk in data.as_bytes().chunks(4093) {
+            stream.push(chunk, &mut |s| seen.push_str(s)).unwrap();
+        }
+        stream.push(b"data: [DONE]\n", &mut |_| {}).unwrap();
+        assert_eq!(seen, "ñ".repeat(32768));
+        assert_eq!(stream.finish().unwrap().text, seen);
+    }
+    #[test]
+    fn el_margen_del_flujo_no_amplia_el_contenido_ni_las_herramientas() {
+        let mut stream = Stream::new(32768);
+        stream.payload = MAX_RESPONSE - 2;
+        stream
+            .delta(&json!({"choices":[{"delta":{"content":"ñ"}}]}), &mut |_| {})
+            .unwrap();
+        let tool = json!({"choices":[{"delta":{"tool_calls":[{"function":{"name":"leer","arguments":{}}}]}}]});
+        assert!(stream.delta(&tool, &mut |_| {}).is_err());
+        assert!(stream.calls.is_empty());
+        let mut stream = Stream::new(32768);
+        stream.bytes = MAX_RESPONSE + stream.event_budget;
+        assert!(stream.push(b"\n", &mut |_| {}).is_err());
     }
     #[test]
     fn texto_libre_no_ejecuta() {

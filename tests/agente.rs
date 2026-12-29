@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 use neocat_rs::{
     agent::{Event, Job, Mode, Running},
-    config::{Config, Mcp, Motor, Paths},
+    config::{Config, LocalMode, Mcp, Motor, Paths},
     gentle::{self, Memory},
     store::{Journal, Project, unique},
 };
@@ -781,6 +781,146 @@ async fn una_consulta_sin_internet_y_una_revision_no_contactan_la_web() {
 }
 
 #[tokio::test]
+async fn web_directa_admite_reformular_y_seguir_la_misma_fuente_sin_conceder_comandos() {
+    use neocat_rs::config::Internet;
+    let mut l = Lab::make();
+    l.cfg.web.modo = Internet::Directo;
+    l.cfg.web.bin_curl = l.fixture("curl", r#"
+        for url; do :; done
+        echo "$url" >> visitas
+        case "$url" in
+          'https://lite.duckduckgo.com/lite/?q=Rust') printf 'PRIMERA_FUENTE\n200\ntext/plain' ;;
+          'https://lite.duckduckgo.com/lite/?q=Rust+estable') printf 'OTRA_BUSQUEDA\n200\ntext/plain' ;;
+          'https://docs.rs/rust') printf '\n302\ntext/plain\thttps://docs.rs/rust/' ;;
+          'https://docs.rs/rust/') printf 'ULTIMA_FUENTE\n200\ntext/plain' ;;
+          *) exit 4 ;;
+        esac
+    "#);
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"
+        for file; do :; done
+        grep -q PRIMERA_FUENTE "$file"
+        if grep -q ULTIMA_FUENTE "$file"; then echo 'Respuesta con fuentes'
+        elif grep -q OTRA_BUSQUEDA "$file"; then
+            echo '{"herramienta":"web","argumentos":{"consulta":"https://docs.rs/rust"}}'
+        else
+            echo '{"herramienta":"web","argumentos":{"consulta":"Rust estable"}}'
+        fi
+    "#,
+    );
+    let (r, n, j) = l
+        .run(question("Busca en internet Rust", Mode::Read), false)
+        .await;
+    let reply = r.unwrap();
+    assert_eq!(n, 0);
+    assert!(reply.contains("Respuesta con fuentes") && reply.contains("https://docs.rs/rust/"));
+    assert_eq!(j.history.len(), 1);
+    assert_eq!(
+        fs::read_to_string(l.p.root.join("visitas"))
+            .unwrap()
+            .lines()
+            .count(),
+        4
+    );
+    let (r, n, _) = l
+        .run(Job::Command(vec!["touch".into(), "ejecuto".into()]), false)
+        .await;
+    assert!(r.unwrap_err().is::<neocat_rs::agent::Declined>() && n == 1);
+    assert!(!l.p.root.join("ejecuto").exists());
+}
+
+#[tokio::test]
+async fn web_directa_con_pausa_o_nvidia_usa_solo_el_lector_y_respeta_la_carpeta() {
+    use neocat_rs::config::Internet;
+    let mut l = Lab::make();
+    l.cfg.modelo.modo_local = LocalMode::Pausa;
+    let helper = l.fixture("prohibido", r#"touch "$0.iniciado"; exit 1"#);
+    l.cfg.modelo.binario = helper.clone();
+    l.cfg.modelo.tokenizador = Some(helper.clone());
+    l.cfg.gentleman.bin_engram = helper;
+    l.cfg.gentleman.engram = true;
+    l.cfg.gentleman.automatico = true;
+    l.cfg.web.bin_curl = l.fixture(
+        "curl",
+        r#"
+        for url; do :; done
+        echo "$url" >> visitas
+        [ "$url" = 'https://lite.duckduckgo.com/lite/?q=Rust' ]
+        printf 'RESPUESTA_WEB\n200\ntext/plain'
+    "#,
+    );
+    let mut journal = l.p.journal().unwrap();
+    journal.internet = Some(Internet::Directo);
+    l.p.persist(&journal).unwrap();
+    for motor in [Motor::Auto, Motor::Servidor, Motor::Gguf, Motor::Nvidia] {
+        l.cfg.modelo.motor = motor;
+        for mode in [Mode::Work, Mode::Read] {
+            let (r, n, j) = l.run(question("Busca Rust en internet", mode), false).await;
+            assert!(r.unwrap().contains("RESPUESTA_WEB") && n == 0);
+            assert!(j.history.is_empty() && !j.notebook.pending && j.feature.is_none());
+        }
+    }
+    l.cfg.modelo.motor = Motor::Auto;
+    for job in [
+        question("Busca en internet Rust", Mode::Review),
+        question("Hola", Mode::Work),
+        question("No busques en internet Rust", Mode::Read),
+    ] {
+        let (r, n, _) = l.run(job, true).await;
+        assert!(r.unwrap_err().to_string().contains("pausa") && n == 0);
+    }
+    l.cfg.web.modo = Internet::Directo;
+    journal.internet = Some(Internet::Apagado);
+    l.p.persist(&journal).unwrap();
+    let (r, n, _) = l
+        .run(question("Busca en internet Rust", Mode::Read), false)
+        .await;
+    assert!(r.is_err() && n == 0);
+    assert_eq!(
+        fs::read_to_string(l.p.root.join("visitas"))
+            .unwrap()
+            .lines()
+            .count(),
+        8
+    );
+    assert!(!l.dir.join("prohibido.iniciado").exists());
+}
+
+#[tokio::test]
+async fn web_directa_bloquea_datos_privados_y_destinos_fuera_de_la_lista_sin_preguntar() {
+    use neocat_rs::config::Internet;
+    let mut l = Lab::make();
+    l.cfg.web.modo = Internet::Directo;
+    l.cfg.web.bin_curl = l.fixture(
+        "curl",
+        r#"
+        for url; do :; done
+        echo "$url" >> visitas
+        printf '\n302\ntext/html\thttps://github.com/'
+    "#,
+    );
+    for input in [
+        "token=credencial",
+        "/home/ejemplo/notas",
+        "correo@ejemplo.test",
+        "https://docs.rs/?%74oken=falso",
+        "https://fuera.test/",
+        "http://docs.rs/",
+    ] {
+        let (r, n, _) = l.run(Job::Web(input.into()), true).await;
+        assert!(r.is_err() && n == 0, "{input}");
+    }
+    assert!(!l.p.root.join("visitas").exists());
+    let (r, n, _) = l.run(Job::Web("https://docs.rs/".into()), true).await;
+    assert!(r.unwrap_err().to_string().contains("cambia de dominio") && n == 0);
+    assert_eq!(
+        fs::read_to_string(l.p.root.join("visitas")).unwrap(),
+        "https://docs.rs/\n"
+    );
+}
+
+#[tokio::test]
 async fn web_automatica_no_envia_datos_del_proyecto_sugeridos_por_el_modelo() {
     use neocat_rs::config::Internet;
     let mut l = Lab::make();
@@ -926,6 +1066,8 @@ async fn plan_automatico_explora_conserva_la_solicitud_y_no_precertifica() {
     fs::write(l.p.root.join("saludo.txt"), "ANTES").unwrap();
     l.cfg.modelo.binario = l.fixture("llama", r#"
         for arg; do file=$arg; done
+        grep -q 'usa planificar cuando te pidan un plan' "$file" || exit 3
+        grep -q '^planificar · .*si te piden un plan' "$file" || exit 4
         if grep -q 'Guardado · saludo.txt' "$file"; then echo Listo
         elif grep -q 'Plan registrado' "$file"; then
             echo '{"herramienta":"editar","argumentos":{"ruta":"saludo.txt","original":"ANTES","nuevo":"DESPUÉS"}}'
@@ -934,7 +1076,7 @@ async fn plan_automatico_explora_conserva_la_solicitud_y_no_precertifica() {
         else echo '{"herramienta":"leer","argumentos":{"ruta":"saludo.txt"}}'
         fi
     "#);
-    let prompt = "Ajusta el saludo y valida sus acentos";
+    let prompt = "Haz un plan de dos tareas antes de ajustar el saludo y validar sus acentos";
     let (r, n, j) = l.run(question(prompt, Mode::Work), false).await;
     assert!(r.is_err() && n == 1 && j.feature.is_none());
     let (r, n, mut j) = l.run(question(prompt, Mode::Work), true).await;
@@ -950,7 +1092,7 @@ async fn plan_automatico_explora_conserva_la_solicitud_y_no_precertifica() {
         "llama",
         r#"
         for arg; do file=$arg; done
-        if grep -q '^planificar ·' "$file"; then exit 4; fi
+        if grep -qE '^planificar ·|usa planificar cuando' "$file"; then exit 4; fi
         grep -q 'Actualizar saludo' "$file"
         echo Retomado
     "#,
@@ -1019,4 +1161,457 @@ async fn un_plan_no_reemplaza_la_exploracion_ni_nace_en_consulta() {
         let (r, n, j) = l.run(chat(mode), true).await;
         assert!(r.is_err() && n == 0 && j.feature.is_none());
     }
+}
+
+#[tokio::test]
+async fn pausa_local_corta_el_turno_antes_de_la_web_el_tokenizador_y_engram() {
+    use neocat_rs::{config::Internet, model};
+    let mut l = Lab::make();
+    l.cfg.modelo.modo_local = LocalMode::Pausa;
+    // None of the local helpers should see the message, even when the
+    // project enables automatic browsing or a review requests cargo test.
+    let helper = l.fixture("ayudante", r#"touch "$0.iniciado"; exit 1"#);
+    l.cfg.modelo.binario = helper.clone();
+    l.cfg.modelo.tokenizador = Some(helper.clone());
+    l.cfg.web.bin_curl = helper.clone();
+    l.cfg.gentleman.bin_engram = helper.clone();
+    l.cfg.gentleman.bin_gga = helper;
+    l.cfg.web.modo = Internet::Automatico;
+    l.cfg.gentleman.engram = true;
+    l.cfg.gentleman.automatico = true;
+    l.cfg.ui.auto_ediciones = true;
+    for motor in [Motor::Auto, Motor::Servidor, Motor::Gguf] {
+        l.cfg.modelo.motor = motor;
+        assert!(!l.cfg.starts_with_edits());
+        assert!(
+            model::health(&l.cfg)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("pausa")
+        );
+        let direct = model::complete(&l.cfg, &l.p.state, &[], &[], |_| panic!()).await;
+        assert!(direct.err().unwrap().to_string().contains("pausa"));
+        for job in [
+            Job::Chat {
+                mode: Mode::Work,
+                prompt: "Busca en GitHub engram".into(),
+                skill: None,
+            },
+            Job::Chat {
+                mode: Mode::Read,
+                prompt: "x".repeat(50_000),
+                skill: None,
+            },
+            chat(Mode::Review),
+            Job::ReviewGit { test: true },
+            Job::Gga,
+        ] {
+            let (res, permissions, j) = l.run(job, true).await;
+            assert!(res.unwrap_err().to_string().contains("pausa"));
+            assert_eq!(permissions, 0);
+            assert!(j.history.is_empty() && !j.notebook.pending);
+        }
+    }
+    assert!(!l.dir.join("ayudante.iniciado").exists());
+    assert!(!l.p.state.join("diario.json").exists());
+    assert!(!l.p.status().unwrap().activo);
+}
+
+#[tokio::test]
+async fn hibrido_detecta_cuda_una_vez_usa_gguf_y_mantiene_el_tokenizador_en_cpu() {
+    let mut l = Lab::make();
+    l.cfg.modelo.modo_local = LocalMode::Hibrido;
+    l.cfg.modelo.motor = Motor::Auto;
+    l.cfg.modelo.contexto = 131072;
+    l.cfg.modelo.max_tokens = 32768;
+    l.cfg.modelo.limite_pasos = 32;
+    l.cfg.modelo.binario = l.fixture("cpu", "exit 99");
+    l.cfg.modelo.binario_gpu = Some(l.fixture(
+        "gpu",
+        r#"
+        if [ "$*" = '--offline --list-devices' ]; then
+            echo prueba >> "$0.veces"
+            printf 'Available devices:\n  CUDA0: NVIDIA Test (12288 MiB, 9000 MiB free)\n'
+            exit 0
+        fi
+        [ "$OMP_NUM_THREADS" -le 4 ]
+        [ "$OMP_WAIT_POLICY" = PASSIVE ]
+        case " $* " in *" --device none "*|*" --gpu-layers 0 "*|*" --show-count "*) exit 1 ;; esac
+        case " $* " in *" --fit on --fit-target 3072 --no-repack "*) ;; *) exit 2 ;; esac
+        case " $* " in *" --ctx-size 16384 "*) ;; *) exit 3 ;; esac
+        case " $* " in *" -n 4096 "*) ;; *) exit 4 ;; esac
+        case " $* " in *" -b 256 -ub 128 "*) ;; *) exit 5 ;; esac
+        case " $* " in *" -fa on -ctk q8_0 -ctv q8_0 "*) ;; *) exit 6 ;; esac
+        [ -f conteo ]
+        rm conteo
+        if [ -f paso ]; then echo 'Respuesta local'; else
+            touch paso
+            echo '{"herramienta":"listar","argumentos":{}}'
+        fi
+    "#,
+    ));
+    l.cfg.modelo.tokenizador = Some(l.fixture(
+        "contador",
+        r#"
+        [ "$CUDA_VISIBLE_DEVICES" = "-1" ]
+        case " $* " in *" --device none --gpu-layers 0 --fit off "*) ;; *) exit 7 ;; esac
+        touch conteo
+        echo 'Total number of tokens: 7200'
+    "#,
+    ));
+    let (r, n, j) = l
+        .run(question(&"dato ".repeat(2500), Mode::Read), false)
+        .await;
+    assert_eq!(r.unwrap(), "Respuesta local");
+    assert_eq!(n, 0);
+    assert_eq!(
+        fs::read_to_string(l.dir.join("gpu.veces")).unwrap(),
+        "prueba\n"
+    );
+    assert!(!j.history[0].remote && j.history[0].activity.iter().any(|s| s.contains("CUDA0")));
+    assert!(l.cfg.modelo.hybrid());
+    assert_eq!(l.cfg.modelo.step_limit(), 8);
+    assert_eq!(l.cfg.model_name(), "qwen3.6");
+    assert_eq!(l.cfg.modelo.display_name(), "Qwen 3.6");
+    l.cfg.modelo.motor = Motor::Servidor;
+    for job in [chat(Mode::Read), Job::Gga] {
+        assert!(
+            l.run(job, true)
+                .await
+                .0
+                .unwrap_err()
+                .to_string()
+                .contains("modo híbrido")
+        );
+    }
+}
+
+#[tokio::test]
+async fn hibrido_sin_cuda_acota_cpu_y_no_reintenta_una_generacion_fallida() {
+    let mut l = Lab::make();
+    l.cfg.modelo.modo_local = LocalMode::Hibrido;
+    l.cfg.modelo.motor = Motor::Auto;
+    l.cfg.modelo.contexto = 131072;
+    l.cfg.modelo.max_tokens = 32768;
+    l.cfg.modelo.binario = l.fixture(
+        "cpu",
+        r#"
+        [ "$CUDA_VISIBLE_DEVICES" = "-1" ]
+        [ "$OMP_NUM_THREADS" -le 2 ]
+        case " $* " in *" --device none --gpu-layers 0 --fit off "*) ;; *) exit 1 ;; esac
+        case " $* " in *" --ctx-size 8192 "*) ;; *) exit 2 ;; esac
+        case " $* " in *" -n 2048 "*) ;; *) exit 3 ;; esac
+        echo cpu >> veces
+        echo 'Respuesta CPU'
+    "#,
+    );
+    let probe = l.fixture(
+        "gpu",
+        r#"
+        if [ "$*" = '--offline --list-devices' ]; then
+            echo 'CUDA init: error' >&2
+            echo 'Available devices:'
+            echo '  (none)'
+            exit 0
+        fi
+        exit 1
+    "#,
+    );
+    l.cfg.modelo.binario_gpu = Some(probe.clone());
+    for binary in [probe, l.dir.join("faltante")] {
+        l.cfg.modelo.binario_gpu = Some(binary);
+        let (r, n, j) = l.run(chat(Mode::Work), false).await;
+        assert_eq!(r.unwrap(), "Respuesta CPU");
+        assert_eq!(n, 0);
+        assert!(
+            j.history
+                .last()
+                .unwrap()
+                .activity
+                .iter()
+                .any(|s| s.contains("No detecté CUDA"))
+        );
+    }
+    l.cfg.modelo.binario_gpu = Some(l.fixture(
+        "cuda",
+        r#"
+        touch "$0.iniciado"
+        if [ "$*" = '--offline --list-devices' ]; then
+            echo '  CUDA0: GPU de prueba' >&2
+            exit 0
+        fi
+        exit 33
+    "#,
+    ));
+    l.cfg.modelo.motor = Motor::Gguf;
+    assert_eq!(
+        l.run(chat(Mode::Read), false).await.0.unwrap(),
+        "Respuesta CPU"
+    );
+    assert!(!l.dir.join("cuda.iniciado").exists());
+    l.cfg.modelo.motor = Motor::Auto;
+    let (r, n, j) = l.run(chat(Mode::Read), false).await;
+    assert!(r.unwrap_err().to_string().contains("33") && n == 0 && j.history.len() == 3);
+    assert_eq!(
+        fs::read_to_string(l.p.state.join("veces")).unwrap(),
+        "cpu\ncpu\ncpu\n"
+    );
+}
+
+#[tokio::test]
+async fn cpu_usa_gguf_y_tokenizador_acotados_sin_ajuste_de_gpu() {
+    use neocat_rs::model::context_report;
+    let mut l = Lab::make();
+    l.cfg.modelo.modo_local = LocalMode::Cpu;
+    l.cfg.modelo.contexto = 131072;
+    l.cfg.modelo.max_tokens = 32768;
+    l.cfg.modelo.limite_pasos = 32;
+    l.cfg.modelo.hilos_maximos = Some(8);
+    let helper = l.fixture("motor", r#"
+        [ "$CUDA_VISIBLE_DEVICES" = "-1" ]
+        [ "$OMP_NUM_THREADS" -le 2 ]
+        [ "$OMP_NUM_THREADS" = "$OMP_THREAD_LIMIT" ]
+        [ "$OMP_WAIT_POLICY" = PASSIVE ]
+        [ "$GOMP_SPINCOUNT" = 0 ]
+        case " $* " in *" --device none --gpu-layers 0 --fit off --no-kv-offload --no-op-offload --no-repack "*) ;; *) exit 2 ;; esac
+        case " $* " in *" --fit on "*|*" --fit-target "*) exit 3 ;; esac
+        case " $* " in
+            *" --show-count "*)
+                touch conteo
+                echo 'Total number of tokens: 4200' ;;
+            *)
+                [ -f conteo ]
+                case " $* " in *" --ctx-size 8192 "*) ;; *) exit 4 ;; esac
+                case " $* " in *" -n 2048 "*) ;; *) exit 5 ;; esac
+                case " $* " in *" -b 256 -ub 128 "*) ;; *) exit 6 ;; esac
+                case " $* " in *" -t $OMP_NUM_THREADS -tb $OMP_NUM_THREADS "*) ;; *) exit 7 ;; esac
+                rm conteo
+                echo 'Respuesta CPU' ;;
+        esac
+    "#);
+    l.cfg.modelo.binario = helper.clone();
+    l.cfg.modelo.tokenizador = Some(helper);
+    for motor in [Motor::Auto, Motor::Gguf] {
+        l.cfg.modelo.motor = motor;
+        let report = context_report(&l.cfg, &Journal::default());
+        for item in [
+            "Modo CPU",
+            "8192 tokens",
+            "5120 tokens",
+            "2048 tokens",
+            "Acciones por turno · 6",
+        ] {
+            assert!(report.contains(item), "{report}");
+        }
+        assert!(!report.contains("131072"));
+        let job = Job::Chat {
+            mode: Mode::Read,
+            prompt: "dato ".repeat(1800),
+            skill: None,
+        };
+        let (res, n, _) = l.run(job, false).await;
+        assert_eq!(res.unwrap(), "Respuesta CPU");
+        assert_eq!(n, 0);
+    }
+    l.cfg.modelo.motor = Motor::Servidor;
+    for job in [chat(Mode::Read), Job::Gga] {
+        assert!(
+            l.run(job, false)
+                .await
+                .0
+                .unwrap_err()
+                .to_string()
+                .contains("modo CPU")
+        );
+    }
+    assert!(
+        !fs::read_dir(&l.p.state)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with(".consulta-"))
+    );
+}
+
+#[tokio::test]
+async fn salida_vacia_del_proceso_no_se_confunde_con_razonamiento_truncado() {
+    let mut l = Lab::make();
+    l.cfg.modelo.modo_local = LocalMode::Cpu;
+    l.cfg.modelo.pensar = true;
+    l.cfg.modelo.binario = l.fixture("vacio", "exit 0");
+    let (res, _, j) = l.run(chat(Mode::Work), true).await;
+    assert!(res.unwrap_err().to_string().contains("no produjo texto"));
+    assert!(j.history.is_empty());
+}
+
+#[tokio::test]
+async fn el_ahorro_del_gguf_conserva_la_ventana_y_respeta_el_limite_de_hilos() {
+    let mut lab = Lab::make();
+    lab.cfg.modelo.contexto = 131072;
+    lab.cfg.modelo.max_tokens = 32768;
+    lab.cfg.modelo.binario = lab.fixture(
+        "llama",
+        r#"
+        case " $* " in *" --ctx-size 131072 "*) ;; *) exit 2 ;; esac
+        case " $* " in *" -n 32768 "*) ;; *) exit 3 ;; esac
+        case " $* " in
+            *" --no-repack "*)
+                case " $* " in *" -t 1 -tb 1 "*) ;; *) exit 4 ;; esac
+                echo Ahorro ;;
+            *) echo Normal ;;
+        esac
+        "#,
+    );
+    assert_eq!(lab.run(chat(Mode::Read), false).await.0.unwrap(), "Normal");
+    lab.cfg.modelo.ahorrar_memoria = true;
+    lab.cfg.modelo.hilos_maximos = Some(1);
+    assert_eq!(lab.run(chat(Mode::Read), false).await.0.unwrap(), "Ahorro");
+    lab.cfg.modelo.hilos_maximos = Some(0);
+    assert!(lab.cfg.validate().is_err());
+}
+
+#[tokio::test]
+async fn gguf_usa_la_ventana_real_y_una_peticion_larga_sin_perder_el_inicio() {
+    use neocat_rs::store::Turn;
+    let mut l = Lab::make();
+    l.cfg.modelo.contexto = 131072;
+    l.cfg.modelo.max_tokens = 32768;
+    l.cfg.modelo.limite_pasos = 32;
+    let mut j = Journal::default();
+    for i in 1..=12 {
+        j.history.push(Turn {
+            user: format!("Turno anterior {i}"),
+            reply: format!(
+                "{} Marca al final de la respuesta {i}",
+                "dato ".repeat(2000)
+            ),
+            remote: false,
+            time: 0,
+            activity: vec![],
+        });
+    }
+    l.p.persist(&j).unwrap();
+    l.cfg.modelo.tokenizador = Some(l.fixture(
+        "tokenizador",
+        r#"
+        for arg;do file=$arg;done
+        [ "$(wc -c < "$file")" -gt 92000 ]
+        grep -q 'Marca al final de la respuesta 1<' "$file"
+        touch contado
+        echo 'Total number of tokens: 45000'
+    "#,
+    ));
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"
+        [ -f contado ]
+        case " $* " in *" --ctx-size 131072 "*) ;; *) exit 2 ;; esac
+        case " $* " in *" -n 32768 "*) ;; *) exit 3 ;; esac
+        for arg;do file=$arg;done
+        grep -q 'Marca al final de la respuesta 1<' "$file"
+        grep -q 'TAREA-AL-PRINCIPIO' "$file"
+        grep -q 'TAREA-AL-FINAL' "$file"
+        echo 'Leí todo'
+    "#,
+    );
+    let prompt = format!(
+        "TAREA-AL-PRINCIPIO {} TAREA-AL-FINAL",
+        "texto ".repeat(6000)
+    );
+    let (r, n, after) = l
+        .run(
+            Job::Chat {
+                prompt: prompt.clone(),
+                mode: Mode::Read,
+                skill: None,
+            },
+            false,
+        )
+        .await;
+    assert_eq!(r.unwrap(), "Leí todo");
+    assert_eq!(n, 0);
+    assert_eq!(after.history.len(), 13);
+    assert_eq!(after.history[12].user, prompt);
+    assert!(fs::read_dir(&l.p.state).unwrap().all(|p| {
+        !p.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".consulta-")
+    }));
+}
+
+#[tokio::test]
+async fn la_primera_lectura_de_engram_distingue_carpeta_nueva_y_fallo_real() {
+    let mut l = Lab::make();
+    l.cfg.gentleman.engram = true;
+    l.cfg.gentleman.bin_engram = l.fixture(
+        "engram",
+        r#"
+        [ "${ENGRAM_NO_UPDATE_CHECK:-}" = "1" ] || exit 2
+        for arg;do key=$arg;done
+        echo "engram: unknown project: $key" >&2
+        exit 1
+    "#,
+    );
+    for action in [Memory::Context, Memory::Search("primera")] {
+        let text = gentle::engram(&l.cfg, &l.p, action).await.unwrap();
+        assert!(text.contains("Todavía no hay recuerdos"));
+    }
+    assert!(
+        gentle::engram(&l.cfg, &l.p, Memory::Save("prueba"))
+            .await
+            .is_err()
+    );
+    l.cfg.gentleman.bin_engram = l.fixture(
+        "roto",
+        "echo 'engram: unknown project: otra-clave' >&2; exit 1",
+    );
+    assert!(gentle::engram(&l.cfg, &l.p, Memory::Context).await.is_err());
+}
+
+#[tokio::test]
+async fn la_ventana_grande_permite_leer_y_revisar_sin_cortar_el_parche() {
+    let mut l = Lab::make();
+    l.cfg.modelo.contexto = 131072;
+    l.cfg.modelo.max_tokens = 32768;
+    let path = l.p.root.join("catalogo.txt");
+    fs::write(&path, "Original.\n").unwrap();
+    for args in [&["init", "-q"][..], &["add", "catalogo.txt"]] {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(&l.p.root)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    fs::write(
+        &path,
+        format!(
+            "{}REFERENCIA_FINAL\n",
+            "Una línea de prueba entre muchas.\n".repeat(1050)
+        ),
+    )
+    .unwrap();
+    l.cfg.modelo.binario = l.fixture(
+        "llama",
+        r#"
+        for arg;do file=$arg;done
+        if grep -q 'REFERENCIA_FINAL' "$file"; then echo 'Recibido'; else
+          echo '{"herramienta":"leer","argumentos":{"ruta":"catalogo.txt","cantidad":1200}}'
+        fi
+    "#,
+    );
+    let (read, n, _) = l.run(chat(Mode::Read), false).await;
+    assert_eq!(read.unwrap(), "Recibido");
+    assert_eq!(n, 0);
+    let (review, n, j) = l.run(Job::ReviewGit { test: false }, false).await;
+    assert!(review.unwrap().ends_with("Recibido"));
+    assert_eq!(n, 0);
+    assert!(
+        !serde_json::to_string(&j)
+            .unwrap()
+            .contains("REFERENCIA_FINAL")
+    );
 }

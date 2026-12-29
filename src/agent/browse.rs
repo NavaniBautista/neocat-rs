@@ -1,5 +1,5 @@
 //! A turn owns its cache and list of successfully consulted sources.
-use super::{Config, Event, Internet, Mood, PermissionKind, Project, Sink};
+use super::{Config, Event, Mood, PermissionKind, Project, Sink};
 use crate::web::{Request, Response, supplied_by_user};
 use anyhow::{Result, ensure};
 
@@ -39,6 +39,7 @@ impl<'a> Browser<'a> {
         let generated = self
             .prompt
             .is_some_and(|prompt| !supplied_by_user(input, prompt));
+        let ask = c.web.modo.asks(generated);
         ensure!(
             !self.github_limited || req.host() != "api.github.com",
             "GitHub limitó las consultas de este turno."
@@ -50,7 +51,7 @@ impl<'a> Browser<'a> {
                 req.host()
             );
             visited.push(req.address().to_owned());
-            if c.web.modo == Internet::Pregunta || generated {
+            if ask {
                 let reason = if generated {
                     "El modelo agregó datos a la consulta. "
                 } else {
@@ -67,8 +68,7 @@ impl<'a> Browser<'a> {
             if let Response::GitHubLimit(Some(delay)) = response
                 && delay <= 65
                 && !self.github_retried
-                && c.web.modo == Internet::Automatico
-                && !generated
+                && !ask
             {
                 self.github_retried = true;
                 sink.send(Event::Activity(format!(

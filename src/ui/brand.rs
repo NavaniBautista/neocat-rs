@@ -19,7 +19,7 @@ const GLYPHS: [[u8; HEIGHT]; 6] = [
 ];
 
 pub fn wordmark() -> Sprite {
-    let mut mark = Sprite::default();
+    let mut mark = Sprite::blank(WIDTH, HEIGHT.next_multiple_of(2));
     for (i, letter) in GLYPHS.iter().enumerate() {
         for (y, row) in letter.iter().enumerate() {
             for x in 0..5 {

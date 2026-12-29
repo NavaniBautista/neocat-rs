@@ -6,12 +6,13 @@ use super::{
 use crate::{
     access::{self, Setting},
     agent::{Event, Job, Mode, Mood, Permission, Running},
-    config::{Config, Motor},
+    config::{Config, Internet, LocalMode, Motor},
     gentle,
     store::{Journal, Project, clean},
     voice::{self, Dictation, Sound},
 };
 use anyhow::{Context, Result, bail, ensure};
+use automatic::Grant;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers as Mod};
 use std::time::{Duration, Instant};
 
@@ -43,6 +44,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("skills", "Mostrar skills instaladas"),
     ("skill", "Elegir una skill para el siguiente turno"),
     ("modelos", "Seleccionar modelo"),
+    ("contexto", "Ver contexto, respuesta y acciones por turno"),
+    ("capacidades", "Qué puede hacer Neo en esta carpeta"),
     ("pensar", "Cambiar entre rápido y profundo"),
     ("auto", "Activar o apagar los permisos automáticos"),
     ("automatico", "Configurar planes, memoria y web"),
@@ -55,7 +58,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("ayuda", "Abrir la guía de teclado"),
     ("salir", "Cerrar la terminal de Neo"),
 ];
-pub const HELP: &str = "Escribe una tarea y pulsa Enter. Con / puedes buscar un comando.\n\nTECLADO\nF2        Elegir modelo\nF4        Cambios de Git\nF8        Permisos automáticos para esta sesión\nF9        Empezar o terminar el dictado\nShift+F9  Cancelarlo o quitarlo si sigue intacto\nAlt+Enter Insertar una línea. También Ctrl+J\n↑ ↓       Recuperar una petición anterior\nRePág     Leer mensajes más antiguos\nAvPág     Volver a los mensajes recientes\nCtrl+R    Alternar entre editar y solo lectura\nCtrl+T    Cambiar el razonamiento del modelo\nCtrl+G    Mostrar u ocultar a Neo\nCtrl+P    Acariciar a Neo\nCtrl+Y    Aceptar la propuesta o activar F8 en su aviso\nN / Esc   Rechazar la propuesta\nEsc       Detener el turno o cerrar esta vista\nCtrl+C    Detener, limpiar el borrador o salir\nCtrl+D    Salir cuando el editor esté vacío\n\nSEGUIMIENTO\n/automatico           Ver actividad y preferencias\n/automatico activar   Usar planes, Engram y web\n/automatico local     Conservar el trabajo en este equipo\n\nACCESO A LA CARPETA\n/auto                 Activar o apagar el modo automático\n/permisos             Consultar mi acceso\n/permisos lectura     Solo leer archivos\n/permisos archivos    Proponer cambios\n/permisos confirmar   Proponer cambios y comandos\n\nUN OBJETIVO LARGO\n/plan Agregar exportación a CSV\n/paso Ya elegimos el formato de fechas\n/probar\n/evidencia Revisé una exportación en español\n/cerrar\n\nCon F8 activo, siempre revisas el dictado antes de enviarlo. Ningún texto dictado concede permisos.\nSi tienes activa la captura de ratón, mantén Shift para seleccionar texto en terminales compatibles.";
+pub const HELP: &str = "Escribe una tarea y pulsa Enter. Con / puedes buscar un comando.\n\nTECLADO\nF2        Elegir modelo\nF3        Ver a Neo de cerca o volver\nF4        Cambios de Git\nF8        Permisos automáticos para esta sesión\nF9        Empezar o terminar el dictado\nShift+F9  Cancelarlo o quitarlo si sigue intacto\nAlt+Enter Insertar una línea. También Ctrl+J\n↑ ↓       Recuperar una petición anterior\nRePág     Leer mensajes más antiguos\nAvPág     Volver a los mensajes recientes\nCtrl+R    Alternar entre editar y solo lectura\nCtrl+T    Cambiar el razonamiento del modelo\nCtrl+G    Mostrar u ocultar a Neo\nCtrl+P    Acariciar a Neo\nCtrl+Y    Aceptar la propuesta o activar F8 en su aviso\nN / Esc   Rechazar la propuesta\nEsc       Detener el turno o cerrar esta vista\nCtrl+C    Detener, limpiar el borrador o salir\nCtrl+D    Salir cuando el editor esté vacío\n\nSEGUIMIENTO\n/automatico           Ver actividad y preferencias\n/automatico activar   Usar planes, Engram y web\n/automatico local     Conservar el trabajo en este equipo\n\nACCESO A LA CARPETA\n/auto                 Activar o apagar el modo automático\n/permisos             Consultar mi acceso\n/permisos lectura     Solo leer archivos\n/permisos archivos    Proponer cambios\n/permisos confirmar   Proponer cambios y comandos\n\nUN OBJETIVO LARGO\n/plan Agregar exportación a CSV\n/paso Ya elegimos el formato de fechas\n/probar\n/evidencia Revisé una exportación en español\n/cerrar\n\nCon F8 activo, siempre revisas el dictado antes de enviarlo. Ningún texto dictado concede permisos.\nSi tienes activa la captura de ratón, mantén Shift para seleccionar texto en terminales compatibles.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -71,6 +74,7 @@ pub struct Block {
     pub text: String,
 }
 pub enum Overlay {
+    Portrait,
     Text {
         title: String,
         body: String,
@@ -88,7 +92,8 @@ pub struct App {
     pub project: Project,
     pub cfg: Config,
     pub journal: Journal,
-    pub log: Vec<Block>,
+    pub(super) log: Vec<Block>,
+    pub(super) wrapped: std::cell::RefCell<Option<super::view::WrappedLog>>,
     pub input: Editor,
     pub demo: bool,
     pub quit: bool,
@@ -119,7 +124,7 @@ pub struct App {
     prefix: bool,
     // A session grant belongs only to this interactive App. Never restore it
     // from a file or pass it to a worker, child process or model.
-    auto: bool,
+    auto: Grant,
     pending_auto: Option<Permission>,
 }
 impl App {
@@ -132,6 +137,7 @@ impl App {
             journal,
             demo,
             log: vec![],
+            wrapped: Default::default(),
             input: Editor::default(),
             quit: false,
             show_cat: true,
@@ -159,15 +165,17 @@ impl App {
             scratch: String::new(),
             failures: Vec::new(),
             prefix: false,
-            auto: false,
+            auto: Grant::Manual,
             pending_auto: None,
         };
         a.reload();
+        a.start_editing();
         a
     }
     fn reload(&mut self) {
-        self.auto = false;
+        self.auto = Grant::Manual;
         self.pending_auto = None;
+        self.wrapped.get_mut().take();
         self.log.clear();
         self.drafts.clear();
         for t in &self.journal.history {
@@ -206,6 +214,7 @@ impl App {
         Ok(())
     }
     pub fn add(&mut self, kind: Kind, text: impl Into<String>) {
+        self.wrapped.get_mut().take();
         self.log.push(Block {
             kind,
             text: clean(&text.into()),
@@ -217,13 +226,27 @@ impl App {
         self.pose(Mood::Error, "Puedes volver a intentar");
     }
     fn pose(&mut self, mood: Mood, text: &str) {
-        if self.mood != mood {
+        if self.mood != mood || mood == Mood::Pet {
             self.pose_start = Instant::now();
             self.tick = 0;
         }
         self.mood = mood;
         self.message = clean(text);
     }
+    pub fn portrait_open(&self) -> bool {
+        matches!(self.panel, Some(Overlay::Portrait))
+    }
+
+    pub(super) fn portrait(&self) -> super::cat::Image {
+        super::cat::image(
+            self.mood,
+            self.tick,
+            self.cfg.ui.reduced_motion,
+            self.voice_level,
+            self.portrait_open(),
+        )
+    }
+
     pub fn busy(&self) -> bool {
         self.task.is_some() || self.voice.is_some()
     }
@@ -251,7 +274,7 @@ impl App {
         if self.busy() {
             self.elapsed = self.started.elapsed().as_secs();
         }
-        if !self.busy() && self.panel.is_none() {
+        if !self.busy() && matches!(self.panel, None | Some(Overlay::Portrait)) {
             if self.mood == Mood::Pet && self.pose_start.elapsed() > Duration::from_millis(1500) {
                 self.pose(Mood::Idle, "");
             }
@@ -273,8 +296,16 @@ impl App {
         });
         self.scroll = 0;
     }
+    pub(super) fn engines(&self) -> &'static [Motor] {
+        if self.cfg.modelo.modo_local == LocalMode::Hibrido {
+            &[Motor::Auto, Motor::Gguf, Motor::Nvidia]
+        } else {
+            &MODELS
+        }
+    }
     fn models(&mut self) {
-        let index = MODELS
+        let index = self
+            .engines()
             .iter()
             .position(|&m| m == self.cfg.modelo.motor)
             .unwrap_or(0);
@@ -282,20 +313,29 @@ impl App {
         self.scroll = 0;
     }
     fn choose(&mut self, index: usize) {
-        if index >= MODELS.len() {
+        let Some(&motor) = self.engines().get(index) else {
             return;
-        }
+        };
         let remote = self.cfg.modelo.motor.remote();
-        if self.cfg.modelo.motor != MODELS[index] {
-            self.auto = false;
+        if self.cfg.modelo.motor != motor {
+            self.auto = Grant::Manual;
         }
-        self.cfg.modelo.motor = MODELS[index];
+        self.cfg.modelo.motor = motor;
         self.panel = None;
         if remote != self.cfg.modelo.motor.remote() {
             self.reload();
             self.skill = None;
         }
-        self.pose(Mood::Idle, self.cfg.modelo.motor.label());
+        let label = if self.cfg.modelo.blocked().is_some() {
+            "Modelo local en pausa"
+        } else if self.cfg.modelo.hybrid() {
+            "GPU + RAM · CPU si falta CUDA"
+        } else if self.cfg.modelo.cpu_only() {
+            "GGUF local en CPU"
+        } else {
+            self.cfg.modelo.motor.label()
+        };
+        self.pose(Mood::Idle, label);
     }
     fn start(&mut self, job: Job) {
         self.panel = None;
@@ -363,7 +403,7 @@ impl App {
         self.voice_send_revision = None;
         self.pending_auto = None;
         if !was_audio {
-            self.auto = false;
+            self.auto = Grant::Manual;
         }
         self.panel = None;
         self.task = None;
@@ -387,7 +427,10 @@ impl App {
         self.status()
     }
     pub(crate) fn voice_autosend(&self) -> bool {
-        self.cfg.voz.enviar && !self.auto_active() && !self.cfg.modelo.motor.remote()
+        self.cfg.voz.enviar
+            && !self.auto_active()
+            && !self.cfg.modelo.motor.remote()
+            && self.cfg.modelo.blocked().is_none()
     }
     fn microphone(&mut self) -> Result<()> {
         if let Some(d) = &mut self.voice {
@@ -495,7 +538,7 @@ impl App {
             }
             match event {
                 Event::Configured(_) => {
-                    self.auto = false;
+                    self.auto = Grant::Manual;
                     self.journal.preferences(&mut self.cfg);
                 }
                 Event::State(m, s) => {
@@ -565,6 +608,14 @@ impl App {
             }
             "salir" | "exit" => self.quit = true,
             "modelos" | "models" => self.models(),
+            "contexto" => self.panel(
+                "Contexto del modelo",
+                crate::model::context_report(&self.cfg, &self.journal),
+            ),
+            "capacidades" => self.panel(
+                "Qué puedo hacer aquí",
+                crate::agent::capabilities(&self.cfg, &self.project, &self.journal, self.mode),
+            ),
             "ayuda" | "help" => self.panel("Atajos y comandos", HELP),
             "mimos" => self.pose(Mood::Pet, "¡Gracias por los mimos!"),
             "movimiento" => self.cfg.ui.reduced_motion = !self.cfg.ui.reduced_motion,
@@ -607,7 +658,7 @@ impl App {
                     }
                     self.journal.permisos = Some(profile);
                     self.persist()?;
-                    self.auto = false;
+                    self.auto = Grant::Manual;
                     self.cfg.permisos = profile;
                 }
                 self.panel(
@@ -619,15 +670,17 @@ impl App {
                 if !arg.is_empty() {
                     let change = Setting::internet(self.cfg.web.modo, arg)?;
                     if matches!(change, Setting::Domain { allow: true, .. })
-                        || matches!(change, Setting::Web(crate::config::Internet::Automatico))
-                            && self.cfg.web.modo != crate::config::Internet::Automatico
+                        || matches!(change, Setting::Web(Internet::Directo))
+                            && self.cfg.web.modo != Internet::Directo
+                        || matches!(change, Setting::Web(Internet::Automatico))
+                            && !self.cfg.web.modo.automatic()
                     {
                         self.start(Job::Setting(change));
                         return Ok(());
                     }
                     change.set(&mut self.journal);
                     self.persist()?;
-                    self.auto = false;
+                    self.auto = Grant::Manual;
                     self.journal.preferences(&mut self.cfg);
                 }
                 self.panel(
@@ -804,6 +857,45 @@ impl App {
                 return Ok(());
             }
         }
+        // Keep the editor (including /consulta or /revisar) intact. A model
+        // switch must never send the draft, nor change a read-only request.
+        let draft = self.input.text.trim();
+        // Standalone searches keep the next model skill and don't need F2.
+        let search = draft
+            .strip_prefix("/consulta")
+            .filter(|arg| arg.starts_with(char::is_whitespace))
+            .map_or(draft, str::trim);
+        if !self.demo
+            && let Some(query) = self.mode.web_only(&self.cfg, search)
+        {
+            let text = self.input.take();
+            self.history = None;
+            self.selected = 0;
+            self.add(Kind::User, text.trim());
+            self.drafts.push(text);
+            self.start(Job::Web(query));
+            return Ok(());
+        }
+        let target = match draft
+            .strip_prefix('/')
+            .and_then(|s| s.split_whitespace().next())
+        {
+            Some("gga") => Some(Motor::Servidor),
+            Some("consulta" | "revisar") => Some(self.cfg.modelo.motor),
+            None if !draft.is_empty() => Some(self.cfg.modelo.motor),
+            _ => None,
+        };
+        if !self.demo
+            && let Some(reason) = target.and_then(|m| self.cfg.modelo.modo_local.blocked(m))
+        {
+            self.panel(
+                "Sin enviar",
+                format!(
+                    "Conservé tu borrador. Pulsa Esc y luego F2 para elegir modelo.\n\n{reason}"
+                ),
+            );
+            return Ok(());
+        }
         let text = self.input.take();
         let trimmed = text.trim();
         self.history = None;
@@ -819,6 +911,9 @@ impl App {
         Ok(())
     }
     fn scroll_by(&mut self, down: bool, n: usize, frame: &Frame) {
+        if self.portrait_open() {
+            return;
+        }
         let to_end = if self.panel.is_some() { !down } else { down };
         self.scroll = if to_end {
             self.scroll.saturating_sub(n)
@@ -853,6 +948,7 @@ impl App {
             self.toggle_auto();
             return Ok(());
         }
+        let model_count = self.engines().len();
         if let Some(panel) = &mut self.panel {
             let mut choice = None;
             match panel {
@@ -870,10 +966,17 @@ impl App {
                         self.scroll_by(k == Down, 1, frame);
                     }
                 }
+                Overlay::Portrait => match k {
+                    Esc | F(3) | Enter | Char('q') => self.panel = None,
+                    Char('c') if ctrl => self.panel = None,
+                    Char('p') if ctrl => self.hit(Hit::Cat)?,
+                    Char('d') if ctrl && self.input.text.is_empty() => self.quit = true,
+                    _ => (),
+                },
                 Overlay::Models { index } => match k {
                     Esc | F(2) => self.panel = None,
-                    Up => *index = (*index + MODELS.len() - 1) % MODELS.len(),
-                    Down | Tab => *index = (*index + 1) % MODELS.len(),
+                    Up => *index = (*index + model_count - 1) % model_count,
+                    Down | Tab => *index = (*index + 1) % model_count,
                     Enter => choice = Some(*index),
                     Char('c') if ctrl => self.panel = None,
                     _ => (),
@@ -959,6 +1062,7 @@ impl App {
         match k {
             F(1) => self.panel("Atajos y comandos", HELP),
             F(2) if !self.demo => self.models(),
+            F(3) => self.hit(Hit::Zoom)?,
             F(4) if !self.demo => self.start(Job::Diff),
             Enter if shift || key.modifiers.contains(Mod::ALT) => self.input.insert("\n"),
             Enter => self.submit()?,
@@ -999,8 +1103,9 @@ impl App {
     pub fn paste(&mut self, text: &str) -> Result<()> {
         if !self.busy() && self.panel.is_none() {
             ensure!(
-                self.input.text.len() + text.replace('\t', "    ").len() <= 24000,
-                "El texto pegado supera los 24 000 bytes."
+                self.input.text.len() + text.replace('\t', "    ").len()
+                    <= crate::model::MAX_REQUEST_BYTES,
+                "El texto pegado supera los 512 KiB."
             );
             self.input.insert(text);
             self.selected = 0;
@@ -1015,6 +1120,8 @@ impl App {
         }
         if let Some(panel) = &self.panel {
             match (panel, hit) {
+                (Overlay::Portrait, Hit::Close | Hit::Zoom) => self.panel = None,
+                (Overlay::Portrait, Hit::Cat) => self.pose(Mood::Pet, "¡Gracias por los mimos!"),
                 (Overlay::Auto { .. }, Hit::EnableAuto) => self.decide_auto(true),
                 (Overlay::Auto { .. }, Hit::Close) => self.decide_auto(false),
                 (Overlay::Consent(_), Hit::Reject) => self.finish_permission(false),
@@ -1037,6 +1144,8 @@ impl App {
         }
         match hit {
             Hit::Cat => self.pose(Mood::Pet, "¡Gracias por los mimos!"),
+            Hit::Zoom => self.panel = Some(Overlay::Portrait),
+            Hit::Context if !self.demo => self.command("contexto")?,
             Hit::Model if !self.demo => self.models(),
             Hit::Help => self.panel("Atajos y comandos", HELP),
             Hit::Voice => self.microphone()?,
@@ -1048,7 +1157,7 @@ impl App {
             Hit::Tracking if !self.demo => self.command("automatico")?,
             Hit::Read if !self.cfg.permisos.edits() && !self.demo => self.command("permisos")?,
             Hit::Read => {
-                self.auto = false;
+                self.auto = Grant::Manual;
                 self.mode = if self.mode == Mode::Read {
                     Mode::Work
                 } else {

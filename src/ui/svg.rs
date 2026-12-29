@@ -1,14 +1,14 @@
-use super::cat::{Rgb, Sprite, W};
+use super::cat::{Rgb, Sprite};
 use std::{collections::BTreeMap, fmt::Write};
 
 pub fn pixels(sprite: &Sprite) -> String {
     let mut paths = BTreeMap::<Rgb, String>::new();
     for (y, row) in sprite.0.iter().enumerate() {
         let mut x = 0;
-        while x < W {
+        while x < row.len() {
             let c = row[x];
             let start = x;
-            while x < W && row[x] == c {
+            while x < row.len() && row[x] == c {
                 x += 1;
             }
             let n = x - start;
@@ -23,17 +23,11 @@ pub fn pixels(sprite: &Sprite) -> String {
     }
     out
 }
-/// Face from the compact terminal drawing, for the icon at 16 px.
+/// Crop the portrait around the face so the eyes stay readable at icon size.
 pub fn icon() -> String {
-    let small = super::kitten::compact(crate::agent::Mood::Idle, 0, true);
-    let mut face = Sprite::default();
-    for y in 0..12 {
-        for x in 0..15 {
-            face.0[y + 2][x] = small.0[y * 2][(x + 2) * 2];
-        }
-    }
+    let face = super::cat::portrait(80, crate::agent::Mood::Idle, 0, true, 0);
     format!(
-        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' width='64' height='64' shape-rendering='crispEdges' role='img' aria-label='Neo'><rect width='16' height='16' rx='3' fill='#101320'/>{}</svg>",
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='15 0 64 64' width='64' height='64' shape-rendering='crispEdges' role='img' aria-label='Neo'><rect x='15' width='64' height='64' rx='12' fill='#101320'/>{}</svg>",
         pixels(&face)
     )
 }
@@ -44,14 +38,24 @@ pub fn escape(s: &str) -> String {
         .replace('\'', "&apos;")
         .replace('"', "&quot;")
 }
-/// A still of the actual terminal buffer. Block characters become exact half-cells.
+fn block(s: &str) -> Option<u8> {
+    if s.len() != 3 {
+        return None;
+    }
+    let c = s.chars().next()?;
+    super::cat::blocks::MASKS
+        .iter()
+        .find_map(|&(glyph, mask)| (c == glyph).then_some(mask))
+}
+
+/// Keep block elements aligned even in an SVG viewer using a different font.
 pub fn terminal(f: &super::screen::Frame, title: &str) -> String {
     let (w, h) = (f.w * 10, f.h * 20);
     let mut shapes = BTreeMap::<Rgb, String>::new();
     let mut labels = String::new();
-    let mut rect = |x: usize, y: usize, c: Rgb, dy: usize| {
+    let mut rect = |x: usize, y: usize, c: Rgb, dx: usize, dy: usize| {
         if c != super::cat::NIGHT {
-            write!(shapes.entry(c).or_default(), "M{x} {y}h10v{dy}h-10z").unwrap();
+            write!(shapes.entry(c).or_default(), "M{x} {y}h{dx}v{dy}h-{dx}z").unwrap();
         }
     };
     for (row, cells) in f.rows.iter().enumerate() {
@@ -59,9 +63,29 @@ pub fn terminal(f: &super::screen::Frame, title: &str) -> String {
         while i < cells.len() {
             let current = &cells[i];
             let (x, y) = (i * 10, row * 20);
-            if current.ch == "▀" {
-                rect(x, y, current.fg, 10);
-                rect(x, y + 10, current.bg, 10);
+            if let Some(mask) = block(&current.ch) {
+                let dx = if (mask & 0x55) == ((mask >> 1) & 0x55) {
+                    10
+                } else {
+                    5
+                };
+                for col in (0..10).step_by(dx) {
+                    let mut top = 0;
+                    let bit = |n| (mask >> (2 * n + col / 5)) & 1;
+                    while top < 4 {
+                        let mut end = top + 1;
+                        while end < 4 && bit(end) == bit(top) {
+                            end += 1;
+                        }
+                        let color = if bit(top) == 0 {
+                            current.bg
+                        } else {
+                            current.fg
+                        };
+                        rect(x + col, y + top * 5, color, dx, (end - top) * 5);
+                        top = end;
+                    }
+                }
                 i += 1;
                 continue;
             }
@@ -69,11 +93,14 @@ pub fn terminal(f: &super::screen::Frame, title: &str) -> String {
             let mut j = i;
             while j < cells.len() {
                 let c = &cells[j];
-                if c.fg != current.fg || c.bg != current.bg || c.bold != current.bold || c.ch == "▀"
+                if c.fg != current.fg
+                    || c.bg != current.bg
+                    || c.bold != current.bold
+                    || block(&c.ch).is_some()
                 {
                     break;
                 }
-                rect(j * 10, y, c.bg, 20);
+                rect(j * 10, y, c.bg, 10, 20);
                 value.push_str(&c.ch);
                 j += 1;
             }

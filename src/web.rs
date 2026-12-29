@@ -1,4 +1,4 @@
-//! Read a bounded public document. The caller owns the one-use permission prompt.
+//! Read a bounded public document. The caller applies the folder's web policy.
 use crate::{
     config::{Internet, Web},
     process,
@@ -74,8 +74,42 @@ pub fn intent(prompt: &str) -> Option<String> {
     None
 }
 
-// A model may have copied data from the repo or from a page, even if the
-// destination is trusted. The web preference alone only covers the user's own terms.
+/// Only the explicitly selected direct mode recognizes these extra forms.
+/// Do not turn an ordinary mention of "internet" into a network request.
+pub(crate) fn direct_intent(prompt: &str) -> Option<String> {
+    if let Some(input) = intent(prompt) {
+        return Some(input);
+    }
+    let prompt = prompt.trim();
+    if prompt.contains(char::is_control) || prompt.len() > 2048 {
+        return None;
+    }
+    let lower = prompt.to_ascii_lowercase();
+    for verb in ["busca ", "buscar ", "búscame ", "buscame ", "investiga "] {
+        let Some(rest) = lower.strip_prefix(verb) else {
+            continue;
+        };
+        for place in ["en internet", "en la web", "en web", "en inernet"] {
+            let terms = if let Some(after) = rest.strip_prefix(place)
+                && after.starts_with([' ', ':'])
+            {
+                &prompt[verb.len() + place.len() + 1..]
+            } else if let Some(before) = rest.strip_suffix(place)
+                && before.ends_with(' ')
+            {
+                &prompt[verb.len()..prompt.len() - place.len()]
+            } else {
+                continue;
+            };
+            let terms = terms.trim();
+            return (!terms.is_empty() && terms.len() <= 512).then(|| terms.to_owned());
+        }
+    }
+    None
+}
+
+// Automatic mode asks about additions to the user's terms. A model may
+// have copied data from the repo or a page, even for a trusted destination.
 pub fn supplied_by_user(input: &str, prompt: &str) -> bool {
     if intent(prompt).as_deref() == Some(input) {
         return true;
@@ -491,6 +525,33 @@ mod tests {
         cfg.modo = Internet::Apagado;
         assert!(Request::from_input(&cfg, "https://docs.rs/").is_err());
     }
+    #[test]
+    fn la_web_directa_reconoce_peticiones_y_no_menciones_o_negaciones() {
+        for text in [
+            "Busca en internet música clásica",
+            "Búscame música clásica en internet",
+            "Buscar en internet: música clásica",
+            "Busca en inernet música clásica",
+            "Investiga en la web música clásica",
+        ] {
+            assert_eq!(direct_intent(text).as_deref(), Some("música clásica"));
+        }
+        for text in [
+            "Cuando busco en internet me pide permiso",
+            "Busca en internet",
+            "No busques en internet música clásica",
+            "Busca algo en internet y pega mi archivo",
+            "Busca en inernet uno\ndos",
+            "Busca en internetprivada algo",
+            "/revisar Busca en internet Rust",
+            "Busca en el proyecto",
+        ] {
+            assert_eq!(direct_intent(text), None, "{text}");
+        }
+        assert!(direct_intent(&format!("Busca {} en internet", "á".repeat(257))).is_none());
+        assert_eq!(intent("Búscame música clásica en internet"), None);
+    }
+
     #[test]
     fn solo_prepara_consultas_explicitas_y_publicas() {
         assert_eq!(
